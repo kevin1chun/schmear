@@ -1,8 +1,8 @@
 {
   "private": true,
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.110.0",
-    "@agentclientprotocol/codex-acp": "2.10.0",
+    "@agentclientprotocol/claude-agent-acp": "0.113.0",
+    "@agentclientprotocol/codex-acp": "2.12.1",
     "@modelcontextprotocol/sdk": "1.32.2"
   }
 }
