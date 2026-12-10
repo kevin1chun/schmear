@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -118,7 +118,7 @@ const AgentConfigSchema = z.object({
   budgetUsd: z.number().positive().optional(), // monthly dollar budget for work/enterprise/team billing accounts
   spentUsd: z.number().min(0).optional(), // optional baseline month-to-date spend offset (USD)
   resetDay: z.int().min(1).max(28).optional(), // day of month (UTC) the dollar budget resets (default 1)
-  taskCapUsd: z.number().positive().optional(), // optional per-task spend cap (USD)
+  allowSpend: z.literal(true).optional(), // lets tasks spend paid credits or extra usage beyond the plan
 });
 
 /** 0.1.x configs key the default login by the bare agent id; reads it as `<agent>@default`. */
@@ -282,8 +282,31 @@ export async function recordSpend(instance: string, usd: number, now = Date.now(
   if (!(usd > 0) || !Number.isFinite(usd)) return;
   const path = spendPath(instance);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const existing = await readFile(path, "utf8").catch(() => "");
-  await writeAtomic(path, `${existing}${JSON.stringify({ at: now, usd })}\n`);
+  await appendFile(path, `${JSON.stringify({ at: now, usd })}\n`, { mode: 0o600 });
+}
+
+/** Marks that an account reported its spend limit, in the same ledger. */
+export async function recordExhausted(instance: string, now = Date.now()): Promise<void> {
+  const path = spendPath(instance);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await appendFile(path, `${JSON.stringify({ at: now, exhausted: true })}\n`, { mode: 0o600 });
+}
+
+/** The newest spend-limit marker's time (epoch ms), if any. */
+export async function readExhaustedAt(instance: string): Promise<number | undefined> {
+  const text = await readFile(spendPath(instance), "utf8").catch(() => "");
+  let newest: number | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as { at?: unknown; exhausted?: unknown };
+      if (row.exhausted === true && typeof row.at === "number" && (newest === undefined || row.at > newest))
+        newest = row.at;
+    } catch {
+      // ignore malformed ledger lines
+    }
+  }
+  return newest;
 }
 
 /** Sums recorded USD spend for `instance` since `cycleStart` (epoch ms). */

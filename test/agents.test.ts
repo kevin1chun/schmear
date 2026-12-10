@@ -187,7 +187,7 @@ describe("claudeAdapter.classifyFailure", () => {
       }),
       "quota",
     );
-    assert.equal(isClaudeQuotaRateLimit({ status: "allowed", isUsingOverage: false }), false);
+    assert.equal(isClaudeQuotaRateLimit({ status: "allowed", isUsingOverage: false }, false), false);
     assert.equal(
       claudeAdapter.classifyFailure({
         message: "other error",
@@ -199,6 +199,11 @@ describe("claudeAdapter.classifyFailure", () => {
 
   it("classifies generic failures as failed", () => {
     assert.equal(claudeAdapter.classifyFailure({ message: "process crashed" }), "failed");
+    assert.equal(claudeAdapter.classifyFailure({ message: "spend limit config not found" }), "failed");
+    assert.equal(
+      claudeAdapter.classifyFailure({ message: "You've hit your individual spend limit" }),
+      "quota",
+    );
   });
 });
 
