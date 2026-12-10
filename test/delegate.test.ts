@@ -9,7 +9,7 @@ import { workerEnv } from "../src/acp.ts";
 import { agyAdapter } from "../src/agents/agy.ts";
 import { claudeAdapter } from "../src/agents/claude.ts";
 import { opencodeAdapter } from "../src/agents/opencode.ts";
-import { decodeSession, delegate, encodeSession, formatFailureError } from "../src/delegate.ts";
+import { decodeSession, delegate, encodeSession, formatFailureError, sameLogins } from "../src/delegate.ts";
 import { configPath, stateDir, writeOffered } from "../src/state.ts";
 import { appendTask, type TaskLine } from "../src/tasks.ts";
 import type {
@@ -1081,6 +1081,38 @@ describe("routing", () => {
       assert.deepEqual(launched, ["claude@default:haiku"]);
       assert.deepEqual(result?.notes, ["rerouted from claude@default:haiku: quota"]);
     });
+  });
+});
+
+describe("sameLogins", () => {
+  const reading = (account: string, email: string): UsageReading => ({
+    agent: "claude",
+    account,
+    fetchedAt: 0,
+    pools: [],
+    warnings: [],
+    email,
+  });
+  it("marks only the later instance that shares a login", () => {
+    const [first, second] = sameLogins([
+      ["claude@default", reading("default", "a@example.com")],
+      ["claude@work", reading("work", "a@example.com")],
+    ]);
+    assert.equal(first?.[1].error, undefined);
+    assert.equal(
+      second?.[1].error,
+      "same login as claude@default (a@example.com): routing both would count one quota twice. Sign claude@work in to a different account: schmear init",
+    );
+  });
+  it("leaves different logins alone", () => {
+    const marked = sameLogins([
+      ["claude@default", reading("default", "a@example.com")],
+      ["claude@work", reading("work", "b@example.com")],
+    ]);
+    assert.deepEqual(
+      marked.map(([, r]) => r.error),
+      [undefined, undefined],
+    );
   });
 });
 

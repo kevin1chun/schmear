@@ -63,6 +63,14 @@ describe("parseClaudeUsage", () => {
     });
   });
 
+  it("takes the login email from the initialize response", async () => {
+    const messages = await fixture("claude-usage");
+    (messages[0] as Json).response.response.account = { email: "a@example.com", subscriptionType: "max" };
+    assert.equal(parseClaudeUsage(messages, NOW).email, "a@example.com");
+    (messages[0] as Json).response.response.account.email = "";
+    assert.equal(parseClaudeUsage(messages, NOW).email, undefined);
+  });
+
   it("maps five_hour, opus and sonnet windows, falls back to seven_day_oauth_apps, warns on extra usage", async () => {
     const messages = await fixture("claude-usage");
     const limits = limitsOf(messages);
@@ -651,7 +659,7 @@ describe("readClaudeOAuth and readClaude", () => {
           fetch: noFetch,
           cli: async () => unreadable("claude", "Claude get_usage failed", [], NOW),
         },
-        { HOME: dir },
+        { HOME: dir, CLAUDE_CONFIG_DIR: "" },
       );
       assert.equal(fetchCalled, false);
       assert.equal(fromFile.error, "Claude get_usage failed (OAuth: Claude OAuth token is malformed)");

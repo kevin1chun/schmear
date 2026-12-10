@@ -443,15 +443,18 @@ export async function init(
   }
 
   const plans = new Map<string, string>();
+  const emails = new Map<string, string>();
   for (const { id, found } of detected) {
     if (found && !("error" in found) && found.plan) plans.set(defaultId(id), found.plan);
+    if (found && !("error" in found) && found.email) emails.set(defaultId(id), found.email);
   }
   for (const [id, found] of accountFound) {
     if (!("error" in found) && found.plan) plans.set(id, found.plan);
+    if (!("error" in found) && found.email) emails.set(id, found.email);
   }
   const quotas = await io.task(
     "Reading quotas",
-    (update) => quotaRows(adapters, plans, update),
+    (update) => quotaRows(adapters, plans, emails, update),
     () => "Quotas",
   );
   const quotaText = renderQuotas(quotas, { color: io.color, width: io.width });
@@ -729,6 +732,7 @@ export async function desktopApp(
 export async function quotaRows(
   adapters: Record<AgentId, AgentAdapter>,
   plans: ReadonlyMap<string, string> = new Map(),
+  emails: ReadonlyMap<string, string> = new Map(),
   onProgress?: (status: string) => void,
 ): Promise<QuotaRows> {
   const { config, reads, readings, credits, read } = await loadRouting(adapters);
@@ -755,8 +759,10 @@ export async function quotaRows(
       const planCreditsUsd = agent === "claude" ? planCredits(plan) : undefined;
       const owned = creditsOf(creditReadings, agent, account);
       const creditsHint = planCreditsUsd !== undefined && owned.length === 0;
+      const email = reading.email ?? emails.get(id);
       return {
         ...quotaAccount(account, reading, owned),
+        ...(email !== undefined ? { email } : {}),
         ...(plan !== undefined ? { plan: planName(plan) } : {}),
         ...(planCreditsUsd !== undefined ? { planCreditsUsd } : {}),
         ...(creditsHint ? { creditsHint: true } : {}),
@@ -1021,7 +1027,13 @@ export async function loginConsole(
     (r) => `Console accepted the session: ${r.length} API org${r.length === 1 ? "" : "s"}`,
   );
   const replaced = Object.hasOwn(await readSessions(), label);
-  await writeSession(label, cookie);
+  await writeSession(
+    label,
+    cookie,
+    "claude",
+    undefined,
+    rows.map((r) => r.org.id),
+  );
   await dropUsage("claude-credits");
   for (const { org, balance } of rows) logOrg(io, org, balance);
   io.end(savedMessage("Console", label, replaced));

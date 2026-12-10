@@ -254,14 +254,14 @@ export function parseClaudeUsage(messages: unknown[], now: number): AgentReading
   const unread = (error: string): AgentReading => unreadable("claude", error, warnings, now);
 
   let answer: Record<string, unknown> | undefined;
+  let email: string | undefined;
   for (const m of messages) {
-    if (
-      isRecord(m) &&
-      m.type === "control_response" &&
-      isRecord(m.response) &&
-      m.response.request_id === "u"
-    ) {
-      answer = m.response;
+    if (!isRecord(m) || m.type !== "control_response" || !isRecord(m.response)) continue;
+    if (m.response.request_id === "u") answer = m.response;
+    const init = m.response.response;
+    if (m.response.request_id === "i" && isRecord(init) && isRecord(init.account)) {
+      const found = init.account.email;
+      if (typeof found === "string" && found !== "") email = found;
     }
   }
   if (!answer) {
@@ -273,7 +273,8 @@ export function parseClaudeUsage(messages: unknown[], now: number): AgentReading
   }
   const body = answer.response;
   const limits = isRecord(body) && body.rate_limits_available === true ? body.rate_limits : null;
-  return parseClaudeLimits(limits, warnings, now);
+  const reading = parseClaudeLimits(limits, warnings, now);
+  return email && !reading.error ? { ...reading, email } : reading;
 }
 
 function parseCredentialPayload(text: string, sourceLabel: string): ClaudeOAuthToken | Fallthrough {

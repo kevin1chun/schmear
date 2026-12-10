@@ -99,6 +99,8 @@ export interface SessionSource {
 export interface SessionEntry {
   cookie: string;
   source?: SessionSource;
+  /** Claude only: the Console org ids the session listed the last time it was read. */
+  orgs?: string[];
 }
 
 const isSource = (v: unknown): v is SessionSource =>
@@ -108,7 +110,11 @@ const isSource = (v: unknown): v is SessionSource =>
 const isCookie = (v: unknown): v is string => typeof v === "string" && /^[\x20-\x7e]+$/.test(v);
 
 const isEntry = (v: unknown): v is SessionEntry =>
-  isRecord(v) && !Array.isArray(v) && isCookie(v.cookie) && (v.source === undefined || isSource(v.source));
+  isRecord(v) &&
+  !Array.isArray(v) &&
+  isCookie(v.cookie) &&
+  (v.source === undefined || isSource(v.source)) &&
+  (v.orgs === undefined || (Array.isArray(v.orgs) && v.orgs.every((o) => typeof o === "string")));
 
 /** label → entry, in file order. Missing file: none. */
 export async function readSessionEntries(
@@ -150,13 +156,25 @@ export async function writeSession(
   cookie: string,
   vendor: SessionVendor = "claude",
   source?: SessionSource,
+  orgs?: string[],
 ): Promise<void> {
   if (!isCookie(cookie)) {
     throw new Error(`session ${label}: the cookie must be printable ASCII on one line`);
   }
-  const entry: SessionEntry = source ? { cookie, source } : { cookie };
+  const entry: SessionEntry = { cookie, ...(source ? { source } : {}), ...(orgs ? { orgs } : {}) };
   const sessions = { ...(await readSessionEntries(vendor)), [label]: entry };
   await writeAtomic(consoleSessionsPath(process.env, vendor), `${JSON.stringify(sessions, null, 2)}\n`);
+}
+
+/** Records the Console org ids `label` lists; no write when the label is gone or the list is unchanged. */
+export async function rememberOrgs(label: string, orgs: string[]): Promise<void> {
+  const sessions = await readSessionEntries("claude");
+  const entry = sessions[label];
+  if (entry === undefined || JSON.stringify(entry.orgs) === JSON.stringify(orgs)) {
+    return;
+  }
+  sessions[label] = { ...entry, orgs };
+  await writeAtomic(consoleSessionsPath(process.env, "claude"), `${JSON.stringify(sessions, null, 2)}\n`);
 }
 
 /** false: no such label. */
@@ -408,23 +426,26 @@ const addProblem = (problems: Problems, label: string, err: unknown): void => {
 
 /**
  * Each pool's balance, `pools` mapping pool id → Console org uuid. A session's org list is fetched once per call;
- * the first session (in `sessions` order) that lists and reads a pool's org wins.
+ * the first session (in `sessions` order) that lists and reads a pool's org wins. An expired session is blamed
+ * only for pools whose org it last listed, or for every pool when it has never listed (`orgs` absent).
  */
 export async function readConsole(
-  sessions: Record<string, string>,
+  sessions: Record<string, { cookie: string; orgs?: string[] }>,
   pools: Record<string, string>,
   fetchFn: Fetch = fetch,
   now = Date.now(),
+  remember: (label: string, orgIds: string[]) => Promise<void> = rememberOrgs,
 ): Promise<Record<string, VendorBalance>> {
   const out: Record<string, VendorBalance> = {};
   const poolProblems: Record<string, Problems> = {};
   const sessionProblems: Problems = { expired: [], other: [] };
+  const expiredOrgs: Record<string, string[] | undefined> = {};
   const refused = new Set<string>();
   const poolOf = (id: string): Problems => {
     poolProblems[id] ??= { expired: [], other: [] };
     return poolProblems[id];
   };
-  for (const [label, cookie] of Object.entries(sessions)) {
+  for (const [label, { cookie, orgs: known }] of Object.entries(sessions)) {
     const pending = Object.entries(pools).filter(([id]) => !(id in out));
     if (pending.length === 0) {
       break;
@@ -434,8 +455,14 @@ export async function readConsole(
       orgs = await listOrgs(cookie, fetchFn, label);
     } catch (err) {
       addProblem(sessionProblems, label, err);
+      if (err instanceof SessionExpired) expiredOrgs[label] = known;
       continue;
     }
+    // A cache of a fact relearned on every read: failing to record it must not fail the read.
+    await remember(
+      label,
+      orgs.map((o) => o.id),
+    ).catch(() => {});
     for (const [id, orgId] of pending) {
       const org = orgs.find((o) => o.id === orgId);
       if (!org) {
@@ -458,7 +485,10 @@ export async function readConsole(
   }
   for (const [id, orgId] of Object.entries(pools)) {
     const pool = poolProblems[id];
-    const expired = [...sessionProblems.expired, ...(pool?.expired ?? [])];
+    const expired = [
+      ...sessionProblems.expired.filter((label) => expiredOrgs[label]?.includes(orgId) ?? true),
+      ...(pool?.expired ?? []),
+    ];
     const other = [...sessionProblems.other, ...(pool?.other ?? [])];
     const errors = expired.length > 0 ? [new SessionExpired("claude", expired).message, ...other] : other;
     out[id] ??= {

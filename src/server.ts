@@ -161,6 +161,7 @@ export interface Snapshot {
     id: string;
     skipped?: string;
     source?: string;
+    email?: string;
     login?: string;
     fetchedAt?: number;
     warnings: string[];
@@ -224,6 +225,7 @@ function snapshotReading(
     id,
     ...(reading.error !== undefined ? { skipped: reading.error } : {}),
     ...(reading.source !== undefined ? { source: reading.source } : {}),
+    ...(reading.email !== undefined ? { email: reading.email } : {}),
     ...(login !== undefined ? { login } : {}),
     fetchedAt: reading.fetchedAt,
     warnings: reading.warnings,
@@ -347,6 +349,9 @@ function formatReading(reading: SnapshotReading): string[] {
   const lines: string[] = [];
   if (reading.source !== undefined) {
     lines.push(`source: ${reading.source}`);
+  }
+  if (reading.email !== undefined) {
+    lines.push(`email: ${reading.email}`);
   }
   if (reading.skipped !== undefined) {
     lines.push(`skipped: ${reading.skipped}`);

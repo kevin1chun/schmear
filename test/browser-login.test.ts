@@ -157,7 +157,11 @@ describe("importSessions", () => {
     );
     assert.deepEqual(await run(["browser"], fake, consoleFetch({ a: ["Acme"] })), ["default"]);
     assert.deepEqual(await entries(), {
-      default: { cookie: `sessionKey=${SECRET}a`, source: { browser: "Chrome", profile: "Default" } },
+      default: {
+        cookie: `sessionKey=${SECRET}a`,
+        source: { browser: "Chrome", profile: "Default" },
+        orgs: ["id-Acme"],
+      },
     });
     assert.ok(out?.lines.includes("✓ Saved Console session default from Chrome · Default: Acme."));
     assert.ok(

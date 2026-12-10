@@ -58,6 +58,8 @@ export interface QuotaPool {
 
 export interface QuotaAccount {
   account: string;
+  /** The login's account email, printed dim between the alias and the plan. */
+  email?: string;
   plan?: string;
   /** Monthly API credits included with the plan, in USD. */
   planCreditsUsd?: number;
@@ -83,6 +85,7 @@ export interface QuotaRows {
 /** What a quota block needs of a reading; `error` set: the subscription is skipped. */
 export interface QuotaReading {
   error?: string;
+  email?: string;
   warnings: string[];
   pools: Array<{ id: string; windows: Window[]; name?: string; usd?: Pool["usd"]; route?: string }>;
 }
@@ -108,7 +111,13 @@ export function quotaAccount(account: string, reading: QuotaReading, credits: Qu
     }
     warnings.push(...credit.warnings);
   }
-  return { account, ...(reading.error !== undefined ? { error: reading.error } : {}), warnings, pools };
+  return {
+    account,
+    ...(reading.email !== undefined ? { email: reading.email } : {}),
+    ...(reading.error !== undefined ? { error: reading.error } : {}),
+    warnings,
+    pools,
+  };
 }
 
 /** A credit reading's agent and owning account: pool `<key>@<n>` belongs to `<agentOf(key)>@<n>`. An unparseable id (a 0.4-shape key) falls back to `claude@default`. */
@@ -236,32 +245,54 @@ function warnLines(text: string, width: number, color: boolean): string[] {
     .map((l, i) => `  ${paint(color, "yellow", `${i === 0 ? "▲ " : "  "}${l}`)}`);
 }
 
+/** A pool as its rendered rows: a subscription pool with several windows gets one row per window, shortest first, labelled with its span; the route goes on the first. */
+function poolRows(pool: QuotaPool): Array<QuotaPool & { split?: true }> {
+  if (pool.usd !== undefined || pool.windows.length < 2) return [pool];
+  const { route, ...rest } = pool;
+  return [...pool.windows]
+    .sort((a, b) => a.periodHours - b.periodHours)
+    .map((w, i) => ({
+      ...rest,
+      label: `${pool.label} ${windowSpan(w)}`,
+      windows: [w],
+      split: true,
+      ...(i === 0 && route !== undefined ? { route } : {}),
+    }));
+}
+
 /** Pure renderer for the nested Quotas block; drops bars when `width < 60`, emits no `\x1b` when `color` is false, and no line wider than `width`. */
 export function renderQuotas(rows: QuotaRows, opts: { color: boolean; width: number }): string {
   const { color, width } = opts;
   const showBar = width >= 60;
-  const allPools = rows.agents.flatMap((a) => a.accounts.flatMap((acct) => acct.pools));
-  const labelWidth = Math.max(0, ...allPools.map((p) => visibleWidth(p.label)));
+  const allRows = rows.agents.flatMap((a) => a.accounts.flatMap((acct) => acct.pools.flatMap(poolRows)));
+  const labelWidth = Math.max(0, ...allRows.map((p) => visibleWidth(p.label)));
   const sections: string[] = [];
 
   for (const agent of rows.agents) {
     const lines: string[] = [paint(color, ["bold", "cyan"], agent.name)];
-    // Only plan and not-used rows pad their name to a column; an API-only row's long label must not widen it.
+    // Only plan, email and not-used rows pad their name to a column; an API-only row's long label must not widen it.
     const acctWidth = Math.max(
       0,
-      ...agent.accounts.filter((a) => a.plan !== undefined || a.notUsed).map((a) => visibleWidth(a.account)),
+      ...agent.accounts
+        .filter((a) => a.plan !== undefined || a.email !== undefined || a.notUsed)
+        .map((a) => visibleWidth(a.account)),
     );
+    const emailWidth = Math.max(0, ...agent.accounts.map((a) => visibleWidth(a.email ?? "")));
     const headers = agent.accounts.map((acct) => {
       if (acct.notUsed) {
         const plain = `○ ${acct.account.padEnd(acctWidth)}  not used`;
         return { leftPlain: plain, leftStyled: paint(color, "dim", plain), rightPlain: "", rightStyled: "" };
       }
       const hasPlan = acct.plan !== undefined;
-      const acctName = hasPlan ? acct.account.padEnd(acctWidth) : acct.account;
-      const leftPlain = hasPlan ? `● ${acctName}  ${acct.plan}` : `● ${acctName}`;
-      const leftStyled = hasPlan
-        ? `${paint(color, "cyan", "●")} ${paint(color, "bold", acctName)}  ${paint(color, "dim", acct.plan as string)}`
-        : `${paint(color, "cyan", "●")} ${paint(color, "bold", acctName)}`;
+      const tail = [
+        ...(acct.email !== undefined || (hasPlan && emailWidth > 0)
+          ? [hasPlan ? (acct.email ?? "").padEnd(emailWidth) : (acct.email as string)]
+          : []),
+        ...(hasPlan ? [acct.plan as string] : []),
+      ];
+      const acctName = tail.length > 0 ? acct.account.padEnd(acctWidth) : acct.account;
+      const leftPlain = `● ${acctName}${tail.map((t) => `  ${t}`).join("")}`;
+      const leftStyled = `${paint(color, "cyan", "●")} ${paint(color, "bold", acctName)}${tail.map((t) => `  ${paint(color, "dim", t)}`).join("")}`;
       if (acct.planCreditsUsd === undefined && !acct.creditsHint) {
         return { leftPlain, leftStyled, rightPlain: "", rightStyled: "" };
       }
@@ -298,7 +329,7 @@ export function renderQuotas(rows: QuotaRows, opts: { color: boolean; width: num
       }
 
       if (acct.error !== undefined) lines.push(...warnLines(`skipped: ${acct.error}`, width, color));
-      for (const pool of acct.pools) {
+      for (const pool of acct.pools.flatMap(poolRows)) {
         if (pool.windows.length === 0) continue;
         const binding = pool.windows.reduce((low, w) => (w.remaining < low.remaining ? w : low));
         const pct = Math.round(binding.remaining * 100);
@@ -313,9 +344,9 @@ export function renderQuotas(rows: QuotaRows, opts: { color: boolean; width: num
                   text: `${formatUsd(Math.max(0, pool.usd.left))}${pool.usd.granted > 0 ? ` of ${formatUsd(pool.usd.granted)}` : ""} left${pool.usd.estimated ? " (estimated)" : ""}`,
                 },
               ]
-            : pool.windows.length === 1
-              ? [{ text: windowSpan(binding) }]
-              : pool.windows.map((w) => ({ text: `${windowSpan(w)} ${Math.round(w.remaining * 100)}%` }));
+            : pool.split
+              ? []
+              : [{ text: windowSpan(binding) }];
         if (binding.resetsAt !== null) {
           const expiring = pool.usd && expiringUsd(pool.usd);
           const when =
@@ -331,7 +362,7 @@ export function renderQuotas(rows: QuotaRows, opts: { color: boolean; width: num
           ? `${paint(color, tone, "█".repeat(filled))}${paint(color, "dim", "░".repeat(BAR_WIDTH - filled))} `
           : "";
         lines.push(
-          ...pack(`  ${label}  ${bar}${pctStr}  `, parts, width, color),
+          ...pack(`  ${label}  ${bar}${pctStr}${parts.length > 0 ? "  " : ""}`, parts, width, color),
           ...poolDetail(pool, width, color),
         );
       }
@@ -352,6 +383,7 @@ type SnapshotReading = Snapshot["readings"][number];
 function snapshotQuotas(s: Snapshot): QuotaRows {
   const toQuota = (r: SnapshotReading): QuotaReading => ({
     ...(r.skipped !== undefined ? { error: r.skipped } : {}),
+    ...(r.email !== undefined ? { email: r.email } : {}),
     warnings: r.warnings,
     pools: r.pools.map((p) => ({
       id: p.id,

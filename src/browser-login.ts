@@ -75,6 +75,8 @@ interface Login {
   cookie: string;
   /** Org names or emails. */
   names: string[];
+  /** Org ids or emails, in listed order. */
+  ids: string[];
   /** Sorted org ids or emails: one account in two browsers has one key. */
   key: string;
   /** The stored label whose source or cookie this login is. */
@@ -185,7 +187,7 @@ export async function importSessions(
             continue;
           }
           const key = [...ids].sort().join("\n");
-          if (!logins.some((l) => l.key === key)) logins.push({ jar, cookie, names, key });
+          if (!logins.some((l) => l.key === key)) logins.push({ jar, cookie, names, ids, key });
         }
       },
       () => `${logins.length} signed in`,
@@ -237,7 +239,13 @@ export async function importSessions(
   }
 
   for (const { label, login } of writes) {
-    await writeSession(label, login.cookie, vendor, login.jar.source);
+    await writeSession(
+      label,
+      login.cookie,
+      vendor,
+      login.jar.source,
+      vendor === "claude" ? login.ids : undefined,
+    );
     io.log(
       "ok",
       `${Object.hasOwn(entries, label) ? "Refreshed" : "Saved"} ${NAME[vendor]} session ${label} from ${login.jar.name}: ${identity(login)}.`,
