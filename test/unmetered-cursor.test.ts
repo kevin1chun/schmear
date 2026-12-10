@@ -1,14 +1,53 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 import { claudeAdapter, parseClaudeLimits } from "../src/agents/claude.ts";
 import { parseCodexUsage } from "../src/agents/codex.ts";
-import { cursorAdapter, parseCursorStatus, parseCursorTeamSpend } from "../src/agents/cursor.ts";
+import {
+  cursorAdapter,
+  parseCursorStatus,
+  parseCursorTeamSpend,
+  readCursorUsage,
+} from "../src/agents/cursor.ts";
 import { route } from "../src/router.ts";
 import { ConfigSchema, cycleBounds, readCycleSpend, recordSpend } from "../src/state.ts";
 import type { Config, Lane, UsageReading } from "../src/types.ts";
+
+describe("readCursorUsage", () => {
+  const origFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+  const statusBin = async (text: string): Promise<string> => {
+    const dir = await mkdtemp(join(tmpdir(), "cursor-bin-"));
+    const bin = join(dir, "cursor-agent");
+    await writeFile(bin, `#!/bin/sh\nprintf '%s\\n' '${text}'\n`, { mode: 0o755 });
+    return bin;
+  };
+
+  it("keeps the fallback pool and names the cause when a team's dashboard read fails", async () => {
+    const bin = await statusBin("Logged in as me@example.com\nTeam: Acme (id 7)");
+    globalThis.fetch = (async () => new Response("no", { status: 401 })) as typeof fetch;
+    const r = await readCursorUsage(bin, undefined, async () => "tok");
+    assert.equal(r.pools[0]?.unmetered, true);
+    assert.equal(r.warnings.length, 1);
+    assert.match(r.warnings[0] ?? "", /401/);
+    const none = await readCursorUsage(bin, undefined, async () => undefined);
+    assert.match(none.warnings[0] ?? "", /cursor-access-token/);
+    globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+    const empty = await readCursorUsage(bin, undefined, async () => "tok");
+    assert.match(empty.warnings[0] ?? "", /no spend row for me@example.com/);
+  });
+
+  it("warns nothing for an account without a team", async () => {
+    const bin = await statusBin("Logged in as me@example.com");
+    const r = await readCursorUsage(bin, undefined, async () => "tok");
+    assert.deepEqual(r.warnings, []);
+    assert.equal(r.pools[0]?.unmetered, true);
+  });
+});
 
 describe("cursorAdapter", () => {
   it("exposes id and matches cursor client names", () => {
@@ -46,6 +85,7 @@ describe("cursorAdapter", () => {
       dec10,
     );
     assert.ok(pool);
+    assert.equal(pool.unmetered, true);
     assert.equal(pool.windows[0]?.remaining, 0);
     assert.equal(pool.windows[0]?.resetsAt, 1798761600000);
     assert.deepEqual(pool.usd, { left: 0, granted: 1500, spentMonth: 1500.46 });
@@ -71,9 +111,13 @@ describe("cursorAdapter", () => {
   });
 
   it("classifies quota/billing failures vs general failures and sets failReply", async () => {
-    assert.equal(cursorAdapter.classifyFailure({ message: "Usage limit reached for team" }), "quota");
-    assert.equal(cursorAdapter.classifyFailure({ message: "429 Too Many Requests" }), "quota");
+    assert.equal(cursorAdapter.classifyFailure({ message: "You've hit your usage limit" }), "quota");
     assert.equal(cursorAdapter.classifyFailure({ message: "Upgrade your plan to continue" }), "quota");
+    assert.equal(
+      cursorAdapter.classifyFailure({ message: "Error: cannot read src/billing/invoice.ts" }),
+      "failed",
+    );
+    assert.equal(cursorAdapter.classifyFailure({ message: "rate limit middleware failed" }), "failed");
     assert.equal(cursorAdapter.classifyFailure({ message: "syntax error in file" }), "failed");
 
     const spec = await cursorAdapter.launch(
@@ -148,7 +192,7 @@ describe("unmetered billing config and routing", () => {
           budgetUsd: 500,
           spentUsd: 125.5,
           resetDay: 15,
-          taskCapUsd: 25,
+          allowSpend: true,
         },
         "cursor@default": {
           consent: true,
@@ -162,7 +206,7 @@ describe("unmetered billing config and routing", () => {
     assert.equal(parsed.agents["claude@claudew"]?.budgetUsd, 500);
     assert.equal(parsed.agents["claude@claudew"]?.spentUsd, 125.5);
     assert.equal(parsed.agents["claude@claudew"]?.resetDay, 15);
-    assert.equal(parsed.agents["claude@claudew"]?.taskCapUsd, 25);
+    assert.equal(parsed.agents["claude@claudew"]?.allowSpend, true);
     assert.equal(parsed.agents["cursor@default"]?.budgetUsd, 200);
   });
 
@@ -186,6 +230,8 @@ describe("unmetered billing config and routing", () => {
       await recordSpend("claude@claudew", 1.75, dec10);
       const spent = await readCycleSpend("claude@claudew", c1.start);
       assert.equal(spent, 6);
+      await Promise.all(Array.from({ length: 10 }, () => recordSpend("cursor@default", 1, dec10)));
+      assert.equal(await readCycleSpend("cursor@default", c1.start), 10);
     } finally {
       if (prevState === undefined) delete process.env.XDG_STATE_HOME;
       else process.env.XDG_STATE_HOME = prevState;
@@ -372,6 +418,8 @@ describe("unmetered billing config and routing", () => {
     assert.equal(exhausted.pools.length, 1);
     assert.equal(exhausted.pools[0]?.windows[0]?.remaining, 0);
     assert.deepEqual(exhausted.pools[0]?.usd, { left: 0, granted: 700, spentMonth: 702.02 });
+    assert.equal(exhausted.pools[0]?.unmetered, true);
+    assert.equal(exhausted.spends, undefined);
 
     const partial = parseClaudeLimits(
       {
@@ -384,6 +432,8 @@ describe("unmetered billing config and routing", () => {
     assert.equal(partial.error, undefined);
     assert.equal(partial.pools[0]?.windows[0]?.remaining, 0.75);
     assert.deepEqual(partial.pools[0]?.usd, { left: 375, granted: 500, spentMonth: 125 });
+    assert.equal(partial.pools[0]?.unmetered, true);
+    assert.match(partial.spends ?? "", /extra usage is on/);
   });
 
   it("auto-reads Codex Business individualLimit when primary/secondary windows are null", () => {
@@ -409,6 +459,8 @@ describe("unmetered billing config and routing", () => {
       dec10,
     );
     assert.equal(reading.error, undefined);
+    assert.equal(reading.spends, "codex credits can pay past your plan limit");
+    assert.equal(reading.pools[0]?.unmetered, true);
     assert.equal(reading.pools.length, 1);
     assert.ok(Math.abs((reading.pools[0]?.windows[0]?.remaining ?? 0) - 0.1) < 1e-6);
     assert.equal(reading.pools[0]?.windows[0]?.resetsAt, 1798761600 * 1000);

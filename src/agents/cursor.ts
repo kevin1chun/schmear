@@ -19,7 +19,7 @@ const STATUS_TIMEOUT_MS = 10_000;
 const API_TIMEOUT_MS = 8_000;
 const DASHBOARD_BASE = "https://api2.cursor.sh/aiserver.v1.DashboardService";
 const QUOTA_RE =
-  /usage limit|rate limit|quota exceeded|out of (credits|usage)|billing|spend limit|too many requests|upgrade your plan/i;
+  /upgrade your plan to continue|you(?:'ve| have) (?:reached|hit) your (?:usage|spend) limit|out of (?:credits|usage)/i;
 const FAIL_REPLY_RE =
   /^\s*(Upgrade your plan to continue|You(?:'ve| have) reached your (?:usage|spend) limit.*)\s*$/i;
 
@@ -73,6 +73,7 @@ export function parseCursorTeamSpend(
     agent: "cursor",
     keys: ["cursor"],
     windows: [{ kind: "period", remaining, resetsAt, periodHours: cycle.periodHours }],
+    unmetered: true,
     usd: { left: leftUsd, granted: limitDollars, spentMonth: usedUsd },
   };
 }
@@ -107,11 +108,15 @@ async function fetchDashboard(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
-  if (!res.ok) return undefined;
+  if (!res.ok) throw new Error(`${method} HTTP ${res.status}`);
   return res.json();
 }
 
-export async function readCursorUsage(bin: string, env?: Record<string, string>): Promise<AgentReading> {
+export async function readCursorUsage(
+  bin: string,
+  env?: Record<string, string>,
+  readToken: () => Promise<string | undefined> = readCursorKeychainToken,
+): Promise<AgentReading> {
   const fetchedAt = Date.now();
   try {
     const { stdout } = await execFileAsync(bin, ["status"], {
@@ -122,9 +127,12 @@ export async function readCursorUsage(bin: string, env?: Record<string, string>)
     if (!status) {
       return unreadable("cursor", "cursor-agent is not signed in (run `cursor-agent login`)", [], fetchedAt);
     }
+    const warnings: string[] = [];
     if (status.teamId !== undefined && status.email) {
-      const token = await readCursorKeychainToken();
-      if (token) {
+      const token = await readToken();
+      if (!token) {
+        warnings.push("cursor team spend unread: no `cursor-access-token` Keychain item (or not macOS)");
+      } else {
         try {
           const [spendData, planData] = await Promise.all([
             fetchDashboard(token, "GetTeamSpend", { teamId: status.teamId, search: status.email }),
@@ -134,8 +142,9 @@ export async function readCursorUsage(bin: string, env?: Record<string, string>)
           if (pool) {
             return { agent: "cursor", fetchedAt, pools: [pool], warnings: [], source: "dashboard" };
           }
-        } catch {
-          // fall back to unmetered pool below
+          warnings.push(`cursor team spend unread: no spend row for ${status.email}`);
+        } catch (err) {
+          warnings.push(`cursor team spend unread: ${errorMessage(err)}`);
         }
       }
     }
@@ -146,7 +155,7 @@ export async function readCursorUsage(bin: string, env?: Record<string, string>)
       windows: [{ kind: "period", remaining: 1, resetsAt: null, periodHours: 168 }],
       unmetered: true,
     };
-    return { agent: "cursor", fetchedAt, pools: [pool], warnings: [], source: "unmetered" };
+    return { agent: "cursor", fetchedAt, pools: [pool], warnings, source: "unmetered" };
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string };
     const line = firstLine(e.stdout ?? "") || firstLine(e.stderr ?? "") || errorMessage(err);

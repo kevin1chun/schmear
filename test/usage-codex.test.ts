@@ -90,18 +90,19 @@ describe("parseCodexUsage", () => {
     ]);
   });
 
-  it("skips Codex while it holds credits, which pay past the plan limit", () => {
+  it("flags Codex credits as spends, which pay past the plan limit", () => {
     const raw = fixture("codex-monthly");
     raw.rateLimits.credits = { hasCredits: false, unlimited: false, balance: null };
     assert.equal(parseCodexUsage(raw, NOW).error, undefined);
     raw.rateLimits.credits = { hasCredits: true, unlimited: false, balance: "12.50" };
-    assert.equal(
-      parseCodexUsage(raw, NOW).error,
-      "codex credits can pay past your plan limit (balance 12.50)",
-    );
+    const held = parseCodexUsage(raw, NOW);
+    assert.equal(held.error, undefined);
+    assert.equal(held.spends, "codex credits can pay past your plan limit (balance 12.50)");
     raw.rateLimits.credits = { hasCredits: false, unlimited: true, balance: null };
-    assert.equal(parseCodexUsage(raw, NOW).error, "codex credits can pay past your plan limit (unlimited)");
-    assert.equal(parseCodexUsage(raw, NOW).pools.length, 1, "the windows still show");
+    const unl = parseCodexUsage(raw, NOW);
+    assert.equal(unl.error, undefined);
+    assert.equal(unl.spends, "codex credits can pay past your plan limit (unlimited)");
+    assert.equal(unl.pools.length, 1, "the windows still show");
   });
 
   it("maps a short primary and a weekly secondary; another limit id warns and adds no window", () => {
@@ -326,32 +327,36 @@ describe("parseCodexWham", () => {
       whamPayload({ credits: { has_credits: false, unlimited: false, balance: null } }),
       NOW,
     );
-    assert.equal(noCredits.error, undefined);
+    assert.equal(noCredits.spends, undefined);
 
     const numBalance = parseCodexWham(
       whamPayload({ credits: { has_credits: true, unlimited: false, balance: 12.5 } }),
       NOW,
     );
-    assert.equal(numBalance.error, "codex credits can pay past your plan limit (balance 12.5)");
+    assert.equal(numBalance.error, undefined);
+    assert.equal(numBalance.spends, "codex credits can pay past your plan limit (balance 12.5)");
     assert.equal(numBalance.pools.length, 1);
 
     const strBalance = parseCodexWham(
       whamPayload({ credits: { has_credits: true, unlimited: false, balance: "12.50" } }),
       NOW,
     );
-    assert.equal(strBalance.error, "codex credits can pay past your plan limit (balance 12.50)");
+    assert.equal(strBalance.error, undefined);
+    assert.equal(strBalance.spends, "codex credits can pay past your plan limit (balance 12.50)");
 
     const nullBalance = parseCodexWham(
       whamPayload({ credits: { has_credits: true, unlimited: false, balance: null } }),
       NOW,
     );
-    assert.equal(nullBalance.error, "codex credits can pay past your plan limit");
+    assert.equal(nullBalance.error, undefined);
+    assert.equal(nullBalance.spends, "codex credits can pay past your plan limit");
 
     const unlimited = parseCodexWham(
       whamPayload({ credits: { has_credits: false, unlimited: true, balance: null } }),
       NOW,
     );
-    assert.equal(unlimited.error, "codex credits can pay past your plan limit (unlimited)");
+    assert.equal(unlimited.error, undefined);
+    assert.equal(unlimited.spends, "codex credits can pay past your plan limit (unlimited)");
     assert.equal(unlimited.pools.length, 1);
   });
 
@@ -968,7 +973,8 @@ describe("readCodex", () => {
         CODEX_HOME: dir,
       });
       assert.equal(guarded.source, "rpc");
-      assert.equal(guarded.error, "codex credits can pay past your plan limit (balance 5.00)");
+      assert.equal(guarded.error, undefined);
+      assert.equal(guarded.spends, "codex credits can pay past your plan limit (balance 5.00)");
       assert.equal(guarded.pools.length, 1);
     });
 

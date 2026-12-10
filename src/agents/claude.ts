@@ -75,12 +75,13 @@ export function execSecurity(bin = SECURITY_BIN): (args: string[], timeoutMs: nu
 
 const defaultSecurity = execSecurity();
 
-export function isClaudeQuotaRateLimit(rateLimit: unknown): boolean {
+export function isClaudeQuotaRateLimit(rateLimit: unknown, allowSpend: boolean): boolean {
   if (!isRecord(rateLimit)) {
     return false;
   }
   return (
-    rateLimit.status === "rejected" || rateLimit.isUsingOverage === true || rateLimit.overageInUse === true
+    rateLimit.status === "rejected" ||
+    (!allowSpend && (rateLimit.isUsingOverage === true || rateLimit.overageInUse === true))
   );
 }
 
@@ -126,7 +127,11 @@ function extraUsageWarning(extra: Record<string, unknown>): string {
   return EXTRA_USAGE_WARNING;
 }
 
-function parseEnterpriseSpend(limits: Record<string, unknown>, now: number): AgentPool | null {
+function parseEnterpriseSpend(
+  limits: Record<string, unknown>,
+  now: number,
+): { pool: AgentPool; extra?: Record<string, unknown> } | null {
+  let extra: Record<string, unknown> | undefined;
   let usedUsd: number | undefined;
   let limitUsd: number | undefined;
   if (isRecord(limits.spend) && limits.spend.enabled === true) {
@@ -165,6 +170,7 @@ function parseEnterpriseSpend(limits: Record<string, unknown>, now: number): Age
         typeof limits.extra_usage.decimal_places === "number" ? limits.extra_usage.decimal_places : 2;
       usedUsd = used / 10 ** dec;
       limitUsd = limit / 10 ** dec;
+      extra = limits.extra_usage;
     }
   }
   if (usedUsd === undefined || limitUsd === undefined || !(limitUsd > 0)) return null;
@@ -172,11 +178,15 @@ function parseEnterpriseSpend(limits: Record<string, unknown>, now: number): Age
   const remaining = Math.max(0, Math.min(1, leftUsd / limitUsd));
   const cycle = cycleBounds(now, 1);
   return {
-    id: "claude",
-    agent: "claude",
-    keys: ["claude"],
-    windows: [{ kind: "period", remaining, resetsAt: cycle.end, periodHours: cycle.periodHours }],
-    usd: { left: leftUsd, granted: limitUsd, spentMonth: usedUsd },
+    pool: {
+      id: "claude",
+      agent: "claude",
+      keys: ["claude"],
+      windows: [{ kind: "period", remaining, resetsAt: cycle.end, periodHours: cycle.periodHours }],
+      usd: { left: leftUsd, granted: limitUsd, spentMonth: usedUsd },
+      unmetered: true,
+    },
+    ...(extra ? { extra } : {}),
   };
 }
 
@@ -189,9 +199,15 @@ export function parseClaudeLimits(limits: unknown, warnings: string[], now: numb
   const week =
     usedWindow(limits.seven_day, "period", 168) ?? usedWindow(limits.seven_day_oauth_apps, "period", 168);
   if (!week) {
-    const spendPool = parseEnterpriseSpend(limits, now);
-    if (spendPool) {
-      return { agent: "claude", fetchedAt: now, pools: [spendPool], warnings: outWarnings };
+    const spend = parseEnterpriseSpend(limits, now);
+    if (spend) {
+      return {
+        agent: "claude",
+        fetchedAt: now,
+        pools: [spend.pool],
+        warnings: outWarnings,
+        ...(spend.extra ? { spends: extraUsageWarning(spend.extra) } : {}),
+      };
     }
     return unreadable("claude", "Claude reports no weekly limit", outWarnings, now);
   }
@@ -600,10 +616,10 @@ export const claudeAdapter: AgentAdapter = {
         return "quota";
       }
     }
-    if (isClaudeQuotaRateLimit(f.rateLimit)) {
+    if (isClaudeQuotaRateLimit(f.rateLimit, false)) {
       return "quota";
     }
-    if (/spend limit/i.test(f.message)) {
+    if (/you(?:'ve| have) (?:reached|hit) your (?:\w+ )?spend limit/i.test(f.message)) {
       return "quota";
     }
     return "failed";

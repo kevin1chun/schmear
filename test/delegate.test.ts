@@ -9,8 +9,8 @@ import { workerEnv } from "../src/acp.ts";
 import { agyAdapter } from "../src/agents/agy.ts";
 import { claudeAdapter } from "../src/agents/claude.ts";
 import { opencodeAdapter } from "../src/agents/opencode.ts";
-import { decodeSession, delegate, encodeSession, formatFailureError } from "../src/delegate.ts";
-import { configPath, stateDir, writeOffered } from "../src/state.ts";
+import { decodeSession, delegate, encodeSession, formatFailureError, loadRouting } from "../src/delegate.ts";
+import { configPath, readExhaustedAt, recordExhausted, stateDir, writeOffered } from "../src/state.ts";
 import { appendTask, type TaskLine } from "../src/tasks.ts";
 import type {
   AgentAdapter,
@@ -1836,6 +1836,105 @@ describe("opencode model guard", () => {
         /^opencode model "anthropic\/claude-haiku-5-5" is not an OpenCode Go model/,
       );
       assert.deepEqual(launched, []);
+    });
+  });
+});
+
+describe("paid spend and budget", () => {
+  const SPENDS = "routing here spends Codex credits";
+  const spending = (): AgentReading => ({ ...reading("claude", 0.5), spends: SPENDS });
+
+  async function readDefault(adapter: AgentAdapter): Promise<UsageReading | undefined> {
+    const { read, readings } = await loadRouting({ claude: adapter });
+    await read("claude@default", 0);
+    return readings.get("claude@default");
+  }
+
+  it("a reading that spends is unroutable without allowSpend, its error the spends text", async () => {
+    const adapter = makeFakeAdapter({ scriptForTask: () => ({ reply: "ok" }), usage: spending });
+    assert.equal((await readDefault(adapter))?.error, SPENDS);
+    await withTempDir(async (dir) => {
+      assert.equal(
+        (await delegate({ tasks: [task(dir)] }, noAbort(), { claude: adapter }))[0]?.status,
+        "no_quota",
+      );
+    });
+  });
+
+  it("allowSpend routes a reading that spends and warns", async () => {
+    writeConfig({ "claude@default": { ...consented("claude"), allowSpend: true } });
+    const adapter = makeFakeAdapter({ scriptForTask: () => ({ reply: "ok" }), usage: spending });
+    const r = await readDefault(adapter);
+    assert.equal(r?.error, undefined);
+    assert.ok(r?.warnings.includes(SPENDS));
+    await withTempDir(async (dir) => {
+      assert.equal(
+        (await delegate({ tasks: [task(dir)] }, noAbort(), { claude: adapter }))[0]?.status,
+        "done",
+      );
+    });
+  });
+
+  it("budgetUsd keeps an exhausted vendor window exhausted", async () => {
+    writeConfig({ "claude@default": { ...consented("claude"), budgetUsd: 100 } });
+    let launched = 0;
+    const adapter = makeFakeAdapter({
+      scriptForTask: () => ({ reply: "ok" }),
+      onLaunch: () => launched++,
+      usage: () => reading("claude", 0),
+    });
+    const pool = (await readDefault(adapter))?.pools[0];
+    assert.equal(pool?.windows.length, 2);
+    assert.equal(pool?.unmetered, true);
+    await withTempDir(async (dir) => {
+      assert.equal(
+        (await delegate({ tasks: [task(dir)] }, noAbort(), { claude: adapter }))[0]?.status,
+        "no_quota",
+      );
+    });
+    assert.equal(launched, 0);
+  });
+
+  describe("spend-limit marker", () => {
+    const billingError = () => ({
+      error: { code: -32603, message: "billing", data: { errorKind: "billing_error" } },
+    });
+    const failing = (onLaunch: () => void, usage?: () => AgentReading) =>
+      makeFakeAdapter({
+        scriptForTask: billingError,
+        onLaunch,
+        classifyFailure: claudeAdapter.classifyFailure,
+        ...(usage ? { usage } : {}),
+      });
+
+    it("skips an unmetered account for 24 h after its task fails as quota", async () => {
+      writeConfig({ "claude@default": { ...consented("claude"), billing: "unmetered" } });
+      let launched = 0;
+      const adapter = failing(() => launched++);
+      await withTempDir(async (dir) => {
+        const run = async () => (await delegate({ tasks: [task(dir)] }, noAbort(), { claude: adapter }))[0];
+        assert.equal((await run())?.status, "no_quota");
+        assert.equal(launched, 1);
+        const next = await run();
+        assert.equal(next?.status, "no_quota");
+        assert.equal(launched, 1);
+
+        rmSync(join(stateDir(), "spend"), { recursive: true, force: true });
+        rmSync(join(stateDir(), "usage"), { recursive: true, force: true });
+        await recordExhausted("claude@default", Date.now() - 24 * 3_600_000 - 1000);
+        await run();
+        assert.equal(launched, 2);
+      });
+    });
+
+    it("writes no marker for a quota failure on a metered account", async () => {
+      let launched = 0;
+      const adapter = failing(() => launched++);
+      await withTempDir(async (dir) => {
+        await delegate({ tasks: [task(dir)] }, noAbort(), { claude: adapter });
+      });
+      assert.ok(launched > 0);
+      assert.equal(await readExhaustedAt("claude@default"), undefined);
     });
   });
 });

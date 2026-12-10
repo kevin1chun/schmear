@@ -9,6 +9,7 @@ import {
   type ClaudeOAuthToken,
   claudeAdapter,
   execSecurity,
+  isClaudeQuotaRateLimit,
   parseClaudeLimits,
   parseClaudeUsage,
   readClaude,
@@ -853,5 +854,15 @@ describe("readClaudeOAuth and readClaude", () => {
       }),
     );
     assert.equal(thrown.error, "Claude get_usage failed: spawn ENOENT (OAuth: no Claude OAuth credentials)");
+  });
+});
+
+describe("isClaudeQuotaRateLimit allowSpend", () => {
+  it("cancels on overage only without allowSpend; rejected always cancels", () => {
+    assert.equal(isClaudeQuotaRateLimit({ status: "allowed", isUsingOverage: true }, false), true);
+    assert.equal(isClaudeQuotaRateLimit({ status: "allowed", overageInUse: true }, false), true);
+    assert.equal(isClaudeQuotaRateLimit({ status: "allowed", isUsingOverage: true }, true), false);
+    assert.equal(isClaudeQuotaRateLimit({ status: "allowed", overageInUse: true }, true), false);
+    assert.equal(isClaudeQuotaRateLimit({ status: "rejected" }, true), true);
   });
 });

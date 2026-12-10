@@ -23,6 +23,7 @@ describe("DEFAULT_TIERS", () => {
       { key: "claude", model: "fable", effort: "medium" },
       { key: "codex", model: "gpt-6.2-sol", effort: "xhigh" },
       { key: "agy-gemini", model: "gemini-4-carbon", effort: "medium" },
+      { key: "cursor", model: "gpt-6.2-sol-xhigh", effort: "xhigh" },
       { key: "claude-credits", model: "fable", effort: "medium" },
       { key: "gemini-credits", model: "gemini-4-carbon", effort: "high" },
     ]);
