@@ -14,6 +14,7 @@ import {
   readCredits,
   readSessionEntries,
   readSessions,
+  rememberOrgs,
   removeSession,
   SessionExpired,
   writeSession,
@@ -121,10 +122,25 @@ const refused = (r: Awaited<ReturnType<typeof readCredits>>): boolean => "error"
 const approx = (actual: number, expected: number) =>
   assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
+/** `readConsole` over cookies alone, recording nothing. */
+const read = (
+  sessions: Record<string, string>,
+  pools: Record<string, string>,
+  fetchFn: typeof fetch,
+  now: number,
+): ReturnType<typeof readConsole> =>
+  readConsole(
+    Object.fromEntries(Object.entries(sessions).map(([label, cookie]) => [label, { cookie }])),
+    pools,
+    fetchFn,
+    now,
+    async () => {},
+  );
+
 describe("readConsole", () => {
   it("maps the API org's balance, floor and soonest expiry, never touching the chat org", async () => {
     const calls: Call[] = [];
-    const out = await readConsole(
+    const out = await read(
       { main: SECRET },
       { "claude-credits@main": API },
       fakeFetch(
@@ -152,7 +168,7 @@ describe("readConsole", () => {
 
   it("sends a manual-redirect GET with the Accept and Cookie headers, a timeout signal, nothing else", async () => {
     const calls: Call[] = [];
-    await readConsole(
+    await read(
       { main: SECRET },
       { p: API },
       fakeFetch(
@@ -171,7 +187,7 @@ describe("readConsole", () => {
 
   it("reads two orgs from two sessions, one fetch of each session's org list", async () => {
     const calls: Call[] = [];
-    const out = await readConsole(
+    const out = await read(
       { a: "k=a", b: "k=b" },
       { "claude-credits@main": API, "claude-credits@side": OTHER },
       fakeFetch(
@@ -194,7 +210,7 @@ describe("readConsole", () => {
   it("an org listed by two sessions is read from the first, and the second is not even listed", async () => {
     const calls: Call[] = [];
     const orgs = await fixture("organizations");
-    const out = await readConsole(
+    const out = await read(
       { a: "k=a", b: "k=b" },
       { p: API },
       fakeFetch({ orgs: { "k=a": orgs, "k=b": orgs }, credits: await fixture("credits") }, calls),
@@ -249,7 +265,7 @@ describe("readConsole", () => {
 
   it("every rejected session is one expiry naming all labels, then the other errors", async () => {
     const orgs = await fixture("organizations");
-    const out = await readConsole(
+    const out = await read(
       { a: "k=a", b: "k=b", c: "k=c" },
       { p: API },
       fakeFetch({
@@ -267,7 +283,7 @@ describe("readConsole", () => {
   });
 
   it("an org in no session is an error naming it", async () => {
-    const out = await readConsole(
+    const out = await read(
       { main: SECRET },
       { p: OTHER },
       fakeFetch({ orgs: { [SECRET]: await fixture("organizations") }, credits: await fixture("credits") }),
@@ -280,13 +296,13 @@ describe("readConsole", () => {
   });
 
   it("no sessions: every pool is not in any session", async () => {
-    const out = await readConsole({}, { p: API }, fakeFetch({}), NOW);
+    const out = await read({}, { p: API }, fakeFetch({}), NOW);
     assert.match(failure(out.p), /^No stored Console session can read org /);
   });
 
   it("a session with no API org reports that, naming the session", async () => {
     const calls: Call[] = [];
-    const out = await readConsole(
+    const out = await read(
       { main: SECRET },
       { p: API },
       fakeFetch({ orgs: { [SECRET]: await fixture("organizations-chat-only") } }, calls),
@@ -302,7 +318,7 @@ describe("readConsole", () => {
   for (const status of [401, 403]) {
     it(`a ${status} on the org list expires the session and the next session serves the pool`, async () => {
       const calls: Call[] = [];
-      const out = await readConsole(
+      const out = await read(
         { old: "k=old", fresh: "k=fresh" },
         { p: API },
         fakeFetch(
@@ -320,7 +336,7 @@ describe("readConsole", () => {
     });
 
     it(`a ${status} on the org list with no other session names the session and says to log in again`, async () => {
-      const out = await readConsole(
+      const out = await read(
         { old: "k=old" },
         { p: API },
         fakeFetch({ orgs: { "k=old": [] }, orgsStatus: { "k=old": status } }),
@@ -334,7 +350,7 @@ describe("readConsole", () => {
   }
 
   it("a 401 on the credits request with no other session names the session and says to log in again", async () => {
-    const out = await readConsole(
+    const out = await read(
       { old: "k=old" },
       { p: API },
       fakeFetch({
@@ -352,7 +368,7 @@ describe("readConsole", () => {
 
   it("a 401 on the credits request advances to the next session", async () => {
     const orgs = await fixture("organizations");
-    const out = await readConsole(
+    const out = await read(
       { old: "k=old", fresh: "k=fresh" },
       { p: API },
       fakeFetch({
@@ -366,7 +382,7 @@ describe("readConsole", () => {
   });
 
   it("one org's billing denial does not block another pool", async () => {
-    const out = await readConsole(
+    const out = await read(
       { main: SECRET },
       { member: API, owner: OTHER },
       fakeFetch({
@@ -386,7 +402,7 @@ describe("readConsole", () => {
 
   it("a pool is refused when any session's read refused it, whatever the other sessions answered", async () => {
     const credits = await fixture("credits");
-    const out = await readConsole(
+    const out = await read(
       { a: "k=a", b: "k=b" },
       { p: API },
       fakeFetch({
@@ -403,9 +419,52 @@ describe("readConsole", () => {
     assert.equal(refused(out.p), true);
   });
 
+  it("an expired session is blamed only for the orgs it last listed, or for all when it never listed", async () => {
+    const live = await fixture("organizations");
+    const NO_SESSION = `No stored Console session can read org ${OTHER}. Log in as the account that owns it: schmear credits login claude --label <new name>`;
+    const EXPIRED =
+      "Console session old expired. Sign in at platform.claude.com, then run: schmear credits login claude --label old";
+    const cases: [string[] | undefined, string][] = [
+      [[API], NO_SESSION],
+      [[OTHER], EXPIRED],
+      [undefined, EXPIRED],
+    ];
+    for (const [orgs, expected] of cases) {
+      const out = await readConsole(
+        { old: { cookie: "k=old", ...(orgs ? { orgs } : {}) }, fresh: { cookie: "k=fresh" } },
+        { p: API, q: OTHER },
+        fakeFetch({
+          orgs: { "k=old": [], "k=fresh": live },
+          orgsStatus: { "k=old": 401 },
+          credits: await fixture("credits"),
+        }),
+        NOW,
+        async () => {},
+      );
+      usd(out.p);
+      assert.equal(failure(out.q), expected, String(orgs));
+    }
+  });
+
+  it("a successful list remembers the session's org ids, and a failing remember does not fail the read", async () => {
+    const remembered: [string, string[]][] = [];
+    const fetchFn = fakeFetch({
+      orgs: { [SECRET]: await fixture("organizations-two-api") },
+      credits: await fixture("credits"),
+    });
+    await readConsole({ main: { cookie: SECRET } }, { p: API }, fetchFn, NOW, async (label, ids) => {
+      remembered.push([label, ids]);
+    });
+    assert.deepEqual(remembered, [["main", [API, OTHER]]]);
+    const out = await readConsole({ main: { cookie: SECRET } }, { p: API }, fetchFn, NOW, async () => {
+      throw new Error("disk full");
+    });
+    usd(out.p);
+  });
+
   it("a credits error in one session falls through to a later session that reads the org", async () => {
     const orgs = await fixture("organizations");
-    const out = await readConsole(
+    const out = await read(
       { a: "k=a", b: "k=b" },
       { p: API },
       fakeFetch({
@@ -776,6 +835,16 @@ describe("console sessions file", () => {
     assert.deepEqual(await readSessions(), { pasted: "sessionKey=a", imported: "sessionKey=b" });
     await writeSession("imported", "sessionKey=c");
     assert.deepEqual((await readSessionEntries()).imported, { cookie: "sessionKey=c" });
+  });
+
+  it("rememberOrgs records a label's org ids, leaving a removed label absent", async () => {
+    const source = { browser: "Chrome", profile: "Default" };
+    await writeSession("main", "sessionKey=a", "claude", source, [API]);
+    await rememberOrgs("main", [API, OTHER]);
+    await rememberOrgs("gone", [API]);
+    assert.deepEqual(await readSessionEntries(), {
+      main: { cookie: "sessionKey=a", source, orgs: [API, OTHER] },
+    });
   });
 
   it("rewriting a label replaces its cookie", async () => {

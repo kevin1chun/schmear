@@ -4,7 +4,13 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { agyCreditExhausted, agyCreditSpec, agyCreditUnspent } from "./agents/agy.ts";
 import { budgetStopped, creditExhausted, creditSpec } from "./agents/claude.ts";
-import { readConsole, readSessions, type SessionVendor, type VendorBalance } from "./console.ts";
+import {
+  readConsole,
+  readSessionEntries,
+  type SessionEntry,
+  type SessionVendor,
+  type VendorBalance,
+} from "./console.ts";
 import { readGoogle } from "./google.ts";
 import { stateDir, usage, writeAtomic } from "./state.ts";
 import {
@@ -268,14 +274,14 @@ const readWith =
   (
     vendor: SessionVendor,
     read: (
-      sessions: Record<string, string>,
+      sessions: Record<string, SessionEntry>,
       pools: [string, CreditPoolConfig][],
     ) => Promise<Record<string, VendorBalance>>,
   ) =>
   async (pools: [string, CreditPoolConfig][]): Promise<Record<string, VendorBalance>> => {
-    let sessions: Record<string, string>;
+    let sessions: Record<string, SessionEntry>;
     try {
-      sessions = await readSessions(vendor);
+      sessions = await readSessionEntries(vendor);
     } catch (err) {
       const error = errorMessage(err);
       return Object.fromEntries(pools.map(([id]) => [id, { error }]));
@@ -294,7 +300,7 @@ const readGoogleBalances = readWith("google", async (sessions, pools) => {
     ...(billed.length === 0
       ? {}
       : await readGoogle(
-          sessions,
+          Object.fromEntries(Object.entries(sessions).map(([label, e]) => [label, e.cookie])),
           Object.fromEntries(billed.map(([id, p]) => [id, p.billingAccount as string])),
         )),
   };
@@ -442,20 +448,29 @@ async function balanceReading(
   let estimate: string | undefined;
   if ("error" in read) {
     const now = Date.now();
-    let base =
+    const live =
       last?.grantedUsd !== undefined && (last.resetsAt ?? Number.POSITIVE_INFINITY) > now
         ? (last as BalanceLine & { grantedUsd: number })
         : undefined;
+    // A seed from a grant the config no longer names (the owner's plan changed) is redone, keeping its month and
+    // the spending settled since it.
+    const reseed =
+      live?.estimated === true && grantUsd !== undefined && live.grantedUsd !== grantUsd ? live : undefined;
+    let base = reseed ? undefined : live;
     if (!base) {
       if (grantUsd === undefined) return skipped(id, read.error, fetchedAt);
+      const spent = reseed
+        ? lines.reduce((sum, l) => (l.kind === "settle" && l.at > reseed.at ? sum + l.usd : sum), 0)
+        : 0;
+      const usd = Math.max(0, grantUsd - spent);
       base = {
         at: now,
         kind: "balance",
-        usd: grantUsd,
+        usd,
         floorUsd: 0.02 * grantUsd,
         grantedUsd: grantUsd,
-        resetsAt: now + SEED_PERIOD_MS,
-        expiring: { usd: grantUsd, grantedUsd: grantUsd },
+        resetsAt: reseed?.resetsAt ?? now + SEED_PERIOD_MS,
+        expiring: { usd, grantedUsd: grantUsd },
         estimated: true,
       };
       line = base;

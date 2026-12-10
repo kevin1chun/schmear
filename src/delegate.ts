@@ -305,6 +305,24 @@ function noLane(task: DelegateTask, pools: PoolRow[]): string {
 const readOf = (lane: Lane): string =>
   isCreditKey(lane.key) ? lane.key : instanceId(lane.agent, lane.account);
 
+/**
+ * Each reading of `ordered` (one agent's instances, routing order), with an error when an earlier instance reads the
+ * same login email: routing both would count one quota twice.
+ */
+export function sameLogins(ordered: [string, UsageReading][]): [string, UsageReading][] {
+  const first = new Map<string, string>(); // email → first instance id
+  return ordered.map(([id, r]) => {
+    if (!r.email || r.error) return [id, r];
+    const prior = first.get(r.email);
+    if (prior === undefined) {
+      first.set(r.email, id);
+      return [id, r];
+    }
+    const error = `same login as ${prior} (${r.email}): routing both would count one quota twice. Sign ${id} in to a different account: schmear init`;
+    return [id, { ...r, error }];
+  });
+}
+
 /** Config, the tier list, the offered lists, readers of usage, and `route()` bound to them (§10 steps 1–3). Reads no usage. */
 export async function loadRouting(adapters: Partial<Record<AgentId, AgentAdapter>>) {
   const config = await readConfig();
@@ -347,6 +365,7 @@ export async function loadRouting(adapters: Partial<Record<AgentId, AgentAdapter
   const offered: Offered = {};
   const { pools: creditPools, invalid } = parseCredits(config.credits, routable);
   const credits = new Map<string, UsageReading>(invalid); // by pool id
+  const fresh = new Map<string, UsageReading>(); // subscription readings as read, before sameLogins
   /** Reads an instance's subscription (the reading and its pools carry the account, and pool ids gain `@account`) or a credit key's pool balances. */
   const read = async (instance: string, maxAgeMs: number): Promise<void> => {
     if (isCreditKey(instance)) {
@@ -427,7 +446,12 @@ export async function loadRouting(adapters: Partial<Record<AgentId, AgentAdapter
       if (reading.error !== undefined) return { ...reading, account, pools: basePools };
       return applyExhausted({ ...reading, account, pools: await applyBudget(basePools) });
     };
-    readings.set(instance, await usage(instance, readAccount, maxAgeMs));
+    fresh.set(instance, await usage(instance, readAccount, maxAgeMs));
+    const ordered = instances.flatMap(({ id }) => {
+      const r = fresh.get(id);
+      return parseInstance(id)?.agent === agent && r ? [[id, r] as [string, UsageReading]] : [];
+    });
+    for (const [id, r] of sameLogins(ordered)) readings.set(id, r);
   };
   const reads = [
     ...routable,

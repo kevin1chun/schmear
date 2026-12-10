@@ -163,20 +163,23 @@ describe("renderUsage", () => {
       "◇  Quotas",
       "│  Claude",
       "│  ● default",
-      "│    All models   ████░░░░░░░░  36%  5h 100% · 7d 36% · resets Thu 14:00 · pace 0.72 · ok",
-      "│    Fable        █░░░░░░░░░░░  12%  7d · resets Thu 14:00",
+      "│    All models 5h  ████████████ 100%  pace 0.72 · ok",
+      "│    All models 7d  ████░░░░░░░░  36%  resets Thu 14:00",
+      "│    Fable          █░░░░░░░░░░░  12%  7d · resets Thu 14:00",
       "│      pace — · out: period window 12% left, threshold 20%",
-      "│    API credits  █████████░░░  75%  $150 of $200 left · expires Dec 20 · pace 2.10 · ok",
+      "│    API credits    █████████░░░  75%  $150 of $200 left · expires Dec 20 · pace 2.10 · ok",
       "│  ● work",
-      "│    All models   ████████████ 100%  5h 100% · 7d 100% · pace 4.80 · ok",
+      "│    All models 5h  ████████████ 100%  pace 4.80 · ok",
+      "│    All models 7d  ████████████ 100%",
       "│  ● side · API credits only · runs under claude@default",
       "│    ▲ API credits: Claude Console session expired; run schmear credits login claude",
       "│",
       "│  Antigravity",
       "│  ● default",
-      "│    Gemini       ███████░░░░░  62%  7d 62% · 5h 100% · pace 1.35 · ok",
-      "│    Claude/GPT   ███████░░░░░  55%  7d · resets Fri 09:00 · pace 0.90 · ok",
-      "│    API credits  ██████░░░░░░  50%  $50 of $100 left · expires Dec 20 · pace 1.10 · ok",
+      "│    Gemini 5h      ████████████ 100%  pace 1.35 · ok",
+      "│    Gemini 7d      ███████░░░░░  62%",
+      "│    Claude/GPT     ███████░░░░░  55%  7d · resets Fri 09:00 · pace 0.90 · ok",
+      "│    API credits    ██████░░░░░░  50%  $50 of $100 left · expires Dec 20 · pace 1.10 · ok",
       "│  ● work",
       "│    ▲ skipped: agy /usage timed out after 90000 ms",
       "│",
@@ -340,7 +343,7 @@ describe("renderUsage", () => {
     const lines = out.split("\n");
     const row = lines.findIndex((l) => l.includes("$150 of $200 left"));
     assert.deepEqual(lines.slice(row, row + 6), [
-      "│    API credits  █████████░░░  75%  $150 of $200 left · expires Dec 20",
+      "│    API credits    █████████░░░  75%  $150 of $200 left · expires Dec 20",
       "│      pace 2.10 · ok",
       "│      Acme Research · $100 grant + $50 purchased · $12.50 spent this month",
       "│    ▲ key command failed 2026-11-24 09:15 UTC: security exited 44; each task",
@@ -378,18 +381,18 @@ describe("renderUsage", () => {
     assert.doesNotMatch(narrow, /[█░]/);
     assert.match(
       narrow,
-      /^│ {4}All models {4}36% {2}5h 100% · 7d 36%\n│ {6}resets Thu 14:00 · pace 0\.72 · ok$/m,
+      /^│ {4}All models 5h {2}100% {2}pace 0\.72 · ok\n│ {4}All models 7d {3}36% {2}resets Thu 14:00$/m,
     );
     assert.match(
       narrow,
-      /^│ {4}API credits {3}75% {2}\$150 of \$200 left\n│ {6}expires Dec 20 · pace 2\.10 · ok$/m,
+      /^│ {4}API credits {5}75% {2}\$150 of \$200 left\n│ {6}expires Dec 20 · pace 2\.10 · ok$/m,
     );
     assert.match(narrow, /^│ {6}expired; run schmear credits login claude$/m);
   });
 });
 
 describe("renderQuotas", () => {
-  it("shows plan API credit amounts on every Max Claude account and the command only with creditsHint", () => {
+  it("shows the login email, one row per window of a pool, and plan API credits with the command only on creditsHint", () => {
     const rows: QuotaRows = {
       agents: [
         {
@@ -398,11 +401,19 @@ describe("renderQuotas", () => {
           accounts: [
             {
               account: "default",
+              email: "me@example.com",
               plan: "max_20x",
               planCreditsUsd: 200,
               creditsHint: true,
               warnings: [],
-              pools: [{ id: "claude@default", label: "All models", windows: [short(1), period(0.5, thu14)] }],
+              pools: [
+                {
+                  id: "claude@default",
+                  label: "All models",
+                  windows: [period(0.5, thu14), short(1)],
+                  route: "pace 0.72 · ok",
+                },
+              ],
             },
             {
               account: "work",
@@ -418,10 +429,12 @@ describe("renderQuotas", () => {
     };
     const expected = [
       "Claude",
-      "● default  max_20x                          $200 API credits / month · schmear credits",
-      "  All models  ██████░░░░░░  50%  5h 100% · 7d 50% · resets Thu 14:00",
-      "● work     max_5x                           $100 API credits / month",
-      "  All models  ████████████ 100%  5h 100% · 7d 100%",
+      "● default  me@example.com  max_20x          $200 API credits / month · schmear credits",
+      "  All models 5h  ████████████ 100%  pace 0.72 · ok",
+      "  All models 7d  ██████░░░░░░  50%  resets Thu 14:00",
+      "● work                     max_5x           $100 API credits / month",
+      "  All models 5h  ████████████ 100%",
+      "  All models 7d  ████████████ 100%",
     ].join("\n");
     const off = renderQuotas(rows, { color: false, width: 100 });
     assert.equal(off, expected);

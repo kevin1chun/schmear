@@ -920,7 +920,7 @@ describe("init", () => {
   it("credits login and logout: the validated header is stored 0600 and listed by org, never printed", async () => {
     try {
       const { out } = await runLogin(`Cookie: ${SECRET}\n`, "main");
-      assert.deepEqual(json(sessionsJson), { main: { cookie: SECRET } });
+      assert.deepEqual(json(sessionsJson), { main: { cookie: SECRET, orgs: [ORG_MEMBER, ORG_OWNER] } });
       assert.equal(statSync(sessionsJson).mode & 0o777, 0o600);
       assert.ok(out.includes(orgRow("Synthetic Member Org", ORG_MEMBER)), out);
       assert.ok(out.includes(orgRow("Synthetic Owner Org", ORG_OWNER)), out);
@@ -929,7 +929,9 @@ describe("init", () => {
       await runLogin("sessionKey=second", "side");
       assert.deepEqual(Object.keys(json(sessionsJson)), ["main", "side"]);
       await scripted([], (io) => logoutConsole(io, "main"));
-      assert.deepEqual(json(sessionsJson), { side: { cookie: "sessionKey=second" } });
+      assert.deepEqual(json(sessionsJson), {
+        side: { cookie: "sessionKey=second", orgs: [ORG_MEMBER, ORG_OWNER] },
+      });
       await assert.rejects(
         scripted([], (io) => logoutConsole(io, "main")),
         /no Console session main; stored: side$/,
@@ -972,7 +974,9 @@ describe("init", () => {
         out,
         /Replaced Console session main\.\nTo add another login instead, pass a new --label\.\nNext: schmear credits$/,
       );
-      assert.deepEqual(json(sessionsJson), { main: { cookie: "sessionKey=second" } });
+      assert.deepEqual(json(sessionsJson), {
+        main: { cookie: "sessionKey=second", orgs: [ORG_MEMBER, ORG_OWNER] },
+      });
     } finally {
       clearCredits();
     }
@@ -2124,7 +2128,7 @@ describe("init", () => {
         await runGoogleLogin(GOOGLE_COOKIE, "g", googleFetch(one));
         await scripted([], (io) => logoutConsole(io, "g", "google"));
         assert.deepEqual(json(googleSessionsJson), {});
-        assert.deepEqual(json(sessionsJson), { g: { cookie: SECRET } });
+        assert.deepEqual(json(sessionsJson), { g: { cookie: SECRET, orgs: [ORG_MEMBER, ORG_OWNER] } });
         await assert.rejects(
           scripted([], (io) => logoutConsole(io, "g", "google")),
           /no Google session g; stored: none$/,
@@ -2589,8 +2593,8 @@ describe("init", () => {
         );
         assert.match(out, /Opening Claude's sign-in…/);
         assert.match(out, /Added claude@work {2}work@x\.com · pro/);
-        assert.match(out, /● work\s+pro\n\s+All models\s+[█░]+\s+50%\s+7d/);
-        assert.match(out, /● default\s+Max 5x\s+\$100 API credits \/ month · schmear credits/);
+        assert.match(out, /● work\s+work@x\.com\s+pro\n\s+All models\s+[█░]+\s+50%\s+7d/);
+        assert.match(out, /● default\s+me@x\.com\s+Max 5x\s+\$100 API credits \/ month · schmear credits/);
         assert.doesNotMatch(out, /● work.*API credits/);
       });
     });
@@ -3309,15 +3313,18 @@ describe("renderQuotas and wrap", () => {
     const expected = [
       "Claude",
       "● default  max_20x                          $200 API credits / month · schmear credits",
-      "  All models  ██░░░░░░░░░░  16%  5h 100% · 7d 16% · resets Thu 14:00",
-      "  Fable       ████░░░░░░░░  32%  7d · resets Thu 14:00",
+      "  All models 5h  ████████████ 100%",
+      "  All models 7d  ██░░░░░░░░░░  16%  resets Thu 14:00",
+      "  Fable          ████░░░░░░░░  32%  7d · resets Thu 14:00",
       "● k1c      max_20x                          $200 API credits / month",
-      "  All models  ████████████ 100%  5h 100% · 7d 100%",
+      "  All models 5h  ████████████ 100%",
+      "  All models 7d  ████████████ 100%",
       "",
       "Antigravity",
       "● default",
-      "  Gemini      ███████░░░░░  62%  7d 62% · 5h 100%",
-      "  Claude/GPT  ░░░░░░░░░░░░   0%  7d · resets Fri 09:00",
+      "  Gemini 5h      ████████████ 100%",
+      "  Gemini 7d      ███████░░░░░  62%",
+      "  Claude/GPT     ░░░░░░░░░░░░   0%  7d · resets Fri 09:00",
       "● work",
       "  ▲ skipped: agy /usage timed out after 90000 ms",
       "",
@@ -3342,17 +3349,19 @@ describe("renderQuotas and wrap", () => {
         "Claude",
         "● default  max_20x",
         "  $200 API credits / month · schmear credits",
-        "  All models   16%  5h 100% · 7d 16%",
-        "    resets Thu 14:00",
-        "  Fable        32%  7d · resets Thu 14:00",
+        "  All models 5h  100%",
+        "  All models 7d   16%  resets Thu 14:00",
+        "  Fable           32%  7d · resets Thu 14:00",
         "● k1c      max_20x",
         "  $200 API credits / month",
-        "  All models  100%  5h 100% · 7d 100%",
+        "  All models 5h  100%",
+        "  All models 7d  100%",
         "",
         "Antigravity",
         "● default",
-        "  Gemini       62%  7d 62% · 5h 100%",
-        "  Claude/GPT    0%  7d · resets Fri 09:00",
+        "  Gemini 5h      100%",
+        "  Gemini 7d       62%",
+        "  Claude/GPT       0%  7d · resets Fri 09:00",
         "● work",
         "  ▲ skipped: agy /usage timed out after 90000 ms",
         "",

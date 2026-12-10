@@ -91,6 +91,7 @@ export interface UsageReading {
   error?: string; // set: the agent is skipped (unreadable, or a spend guard)
   warnings: string[];
   source?: string; // the step that produced the reading, when an agent has several
+  email?: string; // the login's account email, when the adapter knows it
 }
 
 /** An adapter's reading: `read` (delegate.ts) sets the account and suffixes pool ids with it. */

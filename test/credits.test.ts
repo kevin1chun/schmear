@@ -751,6 +751,23 @@ describe("estimated balance", () => {
     assert.equal((await readLedger(ID)).length, 2);
   });
 
+  it("a changed grant redoes a live seed in its month, keeping the spending settled since", async () => {
+    await rm(sessionsFile());
+    await read({ [ID]: GRANTED });
+    const [seed] = await readLedger(ID);
+    assert.ok(seed?.kind === "balance");
+    await appendLedger(ID, task(seed.at + 1, "done", "settle", 7.5));
+    await sleep(2);
+    const r = (await read({ [ID]: { ...POOL, grantUsd: 100 } })).get(ID) as UsageReading;
+    assert.deepEqual(r.pools[0]?.usd, { left: 92.5, granted: 100, expiring: 92.5, estimated: true });
+    const reseed = (await readLedger(ID))[2];
+    assert.ok(reseed?.kind === "balance");
+    assert.equal(reseed.resetsAt, seed.resetsAt);
+    assert.deepEqual([reseed.usd, reseed.floorUsd, reseed.grantedUsd], [92.5, 2, 100]);
+    await read({ [ID]: { ...POOL, grantUsd: 100 } });
+    assert.equal((await readLedger(ID)).length, 3);
+  });
+
   it("a real read after a seed appends a new base and clears exhausted", async () => {
     await rm(sessionsFile());
     await read({ [ID]: GRANTED });

@@ -13,7 +13,12 @@ const FAKE_AGY = fileURLToPath(new URL("./fake-agy.ts", import.meta.url));
 const AGY_USAGE = fileURLToPath(new URL("./fixtures/agy-usage.json", import.meta.url));
 
 const scratch = mkdtempSync(join(tmpdir(), "schmear-serve-test-"));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+const children: ChildProcess[] = [];
+// A test that fails before its server exits must not leave it holding the run open.
+after(() => {
+  for (const child of children) child.kill("SIGKILL");
+  rmSync(scratch, { recursive: true, force: true });
+});
 
 const configOptions: NonNullable<FakeAgentScript["configOptions"]> = [
   {
@@ -44,11 +49,14 @@ function start(name: string, config: string, script: FakeAgentScript = {}) {
       ...process.env,
       XDG_CONFIG_HOME: join(dir, "config"),
       XDG_STATE_HOME: join(dir, "state"),
+      // A schmear worker running this suite exports SCHMEAR_WORKER=1, which hides delegate (recursion guard).
+      SCHMEAR_WORKER: "",
       FAKE_AGY_OUT: AGY_USAGE,
       FAKE_AGY_ACP_SCRIPT: JSON.stringify(script),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  children.push(child);
   let stderr = "";
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
