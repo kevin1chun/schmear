@@ -755,12 +755,13 @@ describe("estimated balance", () => {
     await rm(sessionsFile());
     await read({ [ID]: GRANTED });
     const [seed] = await readLedger(ID);
-    await appendLedger(ID, task(Date.now(), "done", "settle", 7.5));
+    assert.ok(seed?.kind === "balance");
+    await appendLedger(ID, task(seed.at + 1, "done", "settle", 7.5));
     await sleep(2);
     const r = (await read({ [ID]: { ...POOL, grantUsd: 100 } })).get(ID) as UsageReading;
     assert.deepEqual(r.pools[0]?.usd, { left: 92.5, granted: 100, expiring: 92.5, estimated: true });
     const reseed = (await readLedger(ID))[2];
-    assert.ok(reseed?.kind === "balance" && seed?.kind === "balance");
+    assert.ok(reseed?.kind === "balance");
     assert.equal(reseed.resetsAt, seed.resetsAt);
     assert.deepEqual([reseed.usd, reseed.floorUsd, reseed.grantedUsd], [92.5, 2, 100]);
     await read({ [ID]: { ...POOL, grantUsd: 100 } });
