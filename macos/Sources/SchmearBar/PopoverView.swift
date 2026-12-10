@@ -12,7 +12,7 @@ struct PopoverView: View {
         ScrollView {
             content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .frame(width: 360, height: min(contentHeight, 640))
+        .frame(width: 420, height: min(contentHeight, 640))
     }
 
     var content: some View {
@@ -60,7 +60,7 @@ struct PopoverView: View {
             FooterView(offersTierEditor: store.cliNotice == nil)
         }
         .padding(16)
-        .frame(width: 360, alignment: .leading)
+        .frame(width: 420, alignment: .leading)
     }
 
     private var header: some View {
@@ -136,14 +136,20 @@ struct PopoverView: View {
                 SetupView(message: "No subscriptions set up.", commands: [("Set Up in Terminal", "schmear init")])
             } else {
                 ForEach(snapshot.accounts) { account in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(account.title).font(.callout.weight(.semibold))
+                    let lone = account.reading.map { $0.skipped == nil && $0.pools.count == 1 && $0.pools[0].id == $0.id } ?? false
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !lone {
+                            Text(account.title).font(.callout.weight(.semibold))
+                        }
                         if let reading = account.reading {
                             if let skipped = reading.skipped {
                                 Text(skipped).font(.caption).foregroundStyle(.secondary)
                             } else {
-                                let lone = reading.pools.count == 1 && reading.pools[0].id == reading.id
-                                ForEach(reading.pools, id: \.id) { PoolView(pool: $0, title: lone ? nil : $0.id, detail: nil, now: store.now) }
+                                ForEach(reading.pools, id: \.id) { pool in
+                                    let title = lone ? account.title : (pool.id == reading.id ? "All models" : pool.id)
+                                    let detail = Format.creditDetail(pool) ?? pool.name
+                                    PoolView(pool: pool, title: title, titleProminent: lone, detail: detail, now: store.now)
+                                }
                                 warnings(reading.warnings)
                             }
                         }
@@ -152,7 +158,7 @@ struct PopoverView: View {
                                 warnings([account.reading == nil ? skipped : "API credits: \(skipped)"])
                             } else {
                                 ForEach(credit.pools, id: \.id) {
-                                    PoolView(pool: $0, title: "API credits", detail: Format.creditDetail($0), now: store.now)
+                                    PoolView(pool: $0, title: "API credits", titleProminent: false, detail: Format.creditDetail($0), now: store.now)
                                 }
                                 warnings(credit.warnings)
                             }
@@ -328,13 +334,16 @@ private struct ErrorBanner: View {
 private struct PoolView: View {
     let pool: Snapshot.Pool
     let title: String?
+    let titleProminent: Bool
     let detail: String?
     let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let title { Text(title).font(.callout) }
+                if let title {
+                    Text(title).font(titleProminent ? .callout.weight(.semibold) : .callout)
+                }
                 if let models = pool.models, !models.isEmpty {
                     Text(models.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
                 }
@@ -344,7 +353,12 @@ private struct PoolView: View {
             }
             .lineLimit(1)
             if let credit = Format.creditLine(pool) {
-                Text(credit).font(.caption).monospacedDigit()
+                HStack(spacing: 8) {
+                    if let first = pool.windows.first {
+                        RemainingBar(remaining: first.remaining)
+                    }
+                    Text(credit).font(.caption).monospacedDigit()
+                }
                 if let detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
@@ -355,6 +369,10 @@ private struct PoolView: View {
                         RemainingBar(remaining: window.remaining)
                         Text(Format.windowLine(window, now: now)).font(.caption).monospacedDigit()
                     }
+                }
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -381,15 +399,21 @@ private struct StatusLabel: View {
 private struct RemainingBar: View {
     let remaining: Double
 
+    private var fillColor: Color {
+        if remaining >= 0.5 { return .green }
+        if remaining >= 0.2 { return .orange }
+        return .red
+    }
+
     var body: some View {
         Capsule().fill(.quaternary)
             .overlay(alignment: .leading) {
                 GeometryReader { geo in
-                    Capsule().fill(Color.accentColor)
+                    Capsule().fill(fillColor)
                         .frame(width: geo.size.width * min(max(remaining, 0), 1))
                 }
             }
-            .frame(width: 72, height: 4)
+            .frame(width: 72, height: 5)
             .accessibilityLabel("\(Int((remaining * 100).rounded()))% left")
     }
 }

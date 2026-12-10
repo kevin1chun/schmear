@@ -42,6 +42,7 @@ func fixture(_ name: String) throws -> Data {
         #expect(s.hosts?.map(\.displayName) == ["Claude Code", "Codex", "Antigravity"])
         #expect(Snapshot.Host(id: "grok", status: "ok").displayName == "Grok")
         #expect(Snapshot.Host(id: "opencode", status: "ok").displayName == "OpenCode")
+        #expect(Snapshot.Host(id: "cursor", status: "ok").displayName == "Cursor")
         #expect(
             Snapshot.reconnectedMessage(for: s.unhealthyHosts.map(\.displayName))
                 == "Reconnected. Restart Codex, Antigravity to use schmear."

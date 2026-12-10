@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { workerEnv } from "../acp.ts";
-import { stateDir } from "../state.ts";
+import { cycleBounds, stateDir } from "../state.ts";
 import type {
   AgentAdapter,
   AgentPool,
@@ -126,6 +126,60 @@ function extraUsageWarning(extra: Record<string, unknown>): string {
   return EXTRA_USAGE_WARNING;
 }
 
+function parseEnterpriseSpend(limits: Record<string, unknown>, now: number): AgentPool | null {
+  let usedUsd: number | undefined;
+  let limitUsd: number | undefined;
+  if (isRecord(limits.spend) && limits.spend.enabled === true) {
+    const used = limits.spend.used;
+    const limit = limits.spend.limit;
+    if (
+      isRecord(used) &&
+      isRecord(limit) &&
+      typeof used.amount_minor === "number" &&
+      Number.isFinite(used.amount_minor) &&
+      typeof limit.amount_minor === "number" &&
+      Number.isFinite(limit.amount_minor) &&
+      limit.amount_minor > 0
+    ) {
+      const usedExp = typeof used.exponent === "number" ? used.exponent : 2;
+      const limitExp = typeof limit.exponent === "number" ? limit.exponent : 2;
+      usedUsd = used.amount_minor / 10 ** usedExp;
+      limitUsd = limit.amount_minor / 10 ** limitExp;
+    }
+  }
+  if (
+    (usedUsd === undefined || limitUsd === undefined) &&
+    isRecord(limits.extra_usage) &&
+    limits.extra_usage.is_enabled === true
+  ) {
+    const used = limits.extra_usage.used_credits;
+    const limit = limits.extra_usage.monthly_limit;
+    if (
+      typeof used === "number" &&
+      Number.isFinite(used) &&
+      typeof limit === "number" &&
+      Number.isFinite(limit) &&
+      limit > 0
+    ) {
+      const dec =
+        typeof limits.extra_usage.decimal_places === "number" ? limits.extra_usage.decimal_places : 2;
+      usedUsd = used / 10 ** dec;
+      limitUsd = limit / 10 ** dec;
+    }
+  }
+  if (usedUsd === undefined || limitUsd === undefined || !(limitUsd > 0)) return null;
+  const leftUsd = Math.max(0, limitUsd - usedUsd);
+  const remaining = Math.max(0, Math.min(1, leftUsd / limitUsd));
+  const cycle = cycleBounds(now, 1);
+  return {
+    id: "claude",
+    agent: "claude",
+    keys: ["claude"],
+    windows: [{ kind: "period", remaining, resetsAt: cycle.end, periodHours: cycle.periodHours }],
+    usd: { left: leftUsd, granted: limitUsd, spentMonth: usedUsd },
+  };
+}
+
 /** Maps a Claude `rate_limits` or OAuth `/api/oauth/usage` object to pools. */
 export function parseClaudeLimits(limits: unknown, warnings: string[], now: number): AgentReading {
   const outWarnings = [...warnings];
@@ -135,6 +189,10 @@ export function parseClaudeLimits(limits: unknown, warnings: string[], now: numb
   const week =
     usedWindow(limits.seven_day, "period", 168) ?? usedWindow(limits.seven_day_oauth_apps, "period", 168);
   if (!week) {
+    const spendPool = parseEnterpriseSpend(limits, now);
+    if (spendPool) {
+      return { agent: "claude", fetchedAt: now, pools: [spendPool], warnings: outWarnings };
+    }
     return unreadable("claude", "Claude reports no weekly limit", outWarnings, now);
   }
   const five = usedWindow(limits.five_hour, "short", 5);
@@ -543,6 +601,9 @@ export const claudeAdapter: AgentAdapter = {
       }
     }
     if (isClaudeQuotaRateLimit(f.rateLimit)) {
+      return "quota";
+    }
+    if (/spend limit/i.test(f.message)) {
       return "quota";
     }
     return "failed";

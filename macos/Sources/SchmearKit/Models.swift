@@ -147,6 +147,7 @@ public struct Snapshot: Codable, Sendable, Equatable {
             case "grok": "Grok"
             case "opencode": "OpenCode"
             case "agy": "Antigravity"
+            case "cursor": "Cursor"
             default: id
             }
         }

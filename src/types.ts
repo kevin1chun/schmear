@@ -2,7 +2,7 @@ import type { PermissionOption } from "@agentclientprotocol/sdk";
 import type { z } from "zod";
 import type { ConfigSchema } from "./state.ts";
 
-export const AGENT_IDS = ["claude", "codex", "grok", "agy", "opencode"] as const;
+export const AGENT_IDS = ["claude", "codex", "grok", "agy", "opencode", "cursor"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 export const LANE_KEYS = [
   "claude",
@@ -11,6 +11,7 @@ export const LANE_KEYS = [
   "agy-gemini",
   "agy-3p",
   "opencode-go",
+  "cursor",
   "claude-credits",
   "gemini-credits",
 ] as const;
@@ -28,7 +29,7 @@ const ACCOUNT_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** The account name of each CLI's inherited-env login; added subscriptions have a nickname. */
 export const DEFAULT_ACCOUNT = "default";
 /** Agents whose adapter has no `home`; state.ts cannot import the adapters, which import it. */
-export const DEFAULT_LOGIN_ONLY: ReadonlySet<AgentId> = new Set(["opencode"]);
+export const DEFAULT_LOGIN_ONLY: ReadonlySet<AgentId> = new Set(["opencode", "cursor"]);
 /** `claude@default`, `claude@work`. */
 export const instanceId = (agent: AgentId, account: string): string => `${agent}@${account}`;
 /** A lane's or pool's key with its account: `claude-fable@work`. */
@@ -67,6 +68,7 @@ export interface Pool {
   keys: LaneKey[]; // lanes of these keys draw on it
   models?: string[]; // only lanes running one of these model values; undefined = every model
   windows: Window[];
+  unmetered?: boolean; // enterprise, team, or usage-billed account without a consumer weekly quota window
   name?: string; // a credit pool's org name or billing account
   // a credit pool's balance; expiring: what of `left` expires at the window's reset; grant, purchased: what is left of
   // each; spentMonth: month-to-date spend; estimated: no session read it, so it is the last read minus the ledger since

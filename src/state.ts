@@ -113,6 +113,12 @@ const AgentConfigSchema = z.object({
   consent: z.boolean(),
   path: z.string().min(1),
   home: z.string().refine(isAbsolute, "must be an absolute path").optional(), // an account's login dir
+  billing: z.enum(["subscription", "unmetered"]).optional(), // unmetered: enterprise/team/pay-as-you-go without weekly quota windows
+  priority: z.enum(["normal", "fallback"]).optional(), // fallback (default for unmetered): never outranks expiring weekly subscriptions
+  budgetUsd: z.number().positive().optional(), // monthly dollar budget for work/enterprise/team billing accounts
+  spentUsd: z.number().min(0).optional(), // optional baseline month-to-date spend offset (USD)
+  resetDay: z.int().min(1).max(28).optional(), // day of month (UTC) the dollar budget resets (default 1)
+  taskCapUsd: z.number().positive().optional(), // optional per-task spend cap (USD)
 });
 
 /** 0.1.x configs key the default login by the bare agent id; reads it as `<agent>@default`. */
@@ -146,6 +152,7 @@ export const ConfigSchema = z
     reserve: z.custom<Partial<Record<AgentId, number>>>().optional(), // per-driver reserve fraction (§9.2)
     maxTasks: z.int(COUNT_RULE).min(1, COUNT_RULE).optional(), // replaces DEFAULT_MAX_TASKS (§12)
     maxPerPool: z.int(COUNT_RULE).min(1, COUNT_RULE).optional(), // replaces DEFAULT_MAX_PER_POOL (§9.2)
+    hideInactive: z.boolean().optional(), // omit "not configured" and "no consent" entries from usage snapshots
     credits: z
       .custom<Record<string, CreditPoolConfig>>((v) => isRecord(v) && !Array.isArray(v), "must be an object")
       .optional(), // §13
@@ -252,4 +259,53 @@ export async function writeLimit(key: "maxTasks" | "maxPerPool", n: number | nul
   }
   const next = n === null ? rest : { ...rest, [key]: n };
   await writeAtomic(configPath(), `${JSON.stringify(next, null, 2)}\n`);
+}
+
+/** UTC start/end timestamps (ms) and duration (hours) of the monthly billing cycle containing `now`. */
+export function cycleBounds(now: number, resetDay = 1): { start: number; end: number; periodHours: number } {
+  const d = new Date(now);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  const startMonth = day >= resetDay ? month : month - 1;
+  const start = Date.UTC(year, startMonth, resetDay, 0, 0, 0, 0);
+  const end = Date.UTC(year, startMonth + 1, resetDay, 0, 0, 0, 0);
+  return { start, end, periodHours: (end - start) / 3.6e6 };
+}
+
+function spendPath(instance: string): string {
+  return join(stateDir(), "spend", `${instance}.jsonl`);
+}
+
+/** Appends a delegated task's USD cost to an account's monthly spend ledger. */
+export async function recordSpend(instance: string, usd: number, now = Date.now()): Promise<void> {
+  if (!(usd > 0) || !Number.isFinite(usd)) return;
+  const path = spendPath(instance);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const existing = await readFile(path, "utf8").catch(() => "");
+  await writeAtomic(path, `${existing}${JSON.stringify({ at: now, usd })}\n`);
+}
+
+/** Sums recorded USD spend for `instance` since `cycleStart` (epoch ms). */
+export async function readCycleSpend(instance: string, cycleStart: number): Promise<number> {
+  const text = await readFile(spendPath(instance), "utf8").catch(() => "");
+  let total = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as { at?: unknown; usd?: unknown };
+      if (
+        typeof row.at === "number" &&
+        row.at >= cycleStart &&
+        typeof row.usd === "number" &&
+        Number.isFinite(row.usd) &&
+        row.usd > 0
+      ) {
+        total += row.usd;
+      }
+    } catch {
+      // ignore malformed ledger lines
+    }
+  }
+  return total;
 }

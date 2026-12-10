@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { codexConfigPath } from "./agents/codex.ts";
+import { cursorConfigDir } from "./agents/cursor.ts";
 import { grokHome } from "./agents/grok.ts";
 import { opencodeConfigDir } from "./agents/opencode.ts";
 import { readConfig } from "./state.ts";
@@ -15,6 +16,7 @@ export const HOSTS: Record<AgentId, string> = {
   grok: "Grok",
   agy: "Antigravity",
   opencode: "OpenCode",
+  cursor: "Cursor",
 };
 
 export const HOST_CONFIGS: Record<Exclude<AgentId, "claude">, () => string> = {
@@ -22,6 +24,7 @@ export const HOST_CONFIGS: Record<Exclude<AgentId, "claude">, () => string> = {
   grok: () => join(grokHome(), "config.toml"),
   agy: () => join(homedir(), ".gemini", "config", "mcp_config.json"),
   opencode: () => join(opencodeConfigDir(), "opencode.json"),
+  cursor: () => join(cursorConfigDir(), "mcp.json"),
 };
 
 export const tilde = (path: string): string =>

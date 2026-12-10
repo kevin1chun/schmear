@@ -234,6 +234,7 @@ The macOS menu bar app and the Linux tray app show your pools (each API credit p
 | Grok | `grok` | ✓ | ✓ |
 | Antigravity | `agy` | ✓ | ✓ |
 | OpenCode | `opencode` | ✓ | ✓ (Go models) |
+| Cursor CLI | `cursor-agent` | ✓ | ✓ (ACP) |
 
 Workers launch over the [Agent Client Protocol](https://agentclientprotocol.com) on the logins you already have. No API keys required.
 

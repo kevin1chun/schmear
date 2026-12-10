@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { workerEnv } from "./acp.ts";
+import { cursorConfigDir } from "./agents/cursor.ts";
 import { grokHome } from "./agents/grok.ts";
 import { opencodeConfigDir } from "./agents/opencode.ts";
 import {
@@ -87,6 +88,7 @@ const SKILL_DIRS: Record<AgentId, () => string> = {
   grok: () => join(grokHome(), "skills"),
   agy: () => join(homedir(), ".gemini", "config", "skills"),
   opencode: () => join(opencodeConfigDir(), "skills"),
+  cursor: () => join(cursorConfigDir(), "skills"),
 };
 const SKILL = new URL("../skills/schmear/SKILL.md", import.meta.url);
 
@@ -97,6 +99,7 @@ const AGENT_FILES: Record<AgentId, () => string> = {
   grok: () => join(grokHome(), "agents", "schmear.md"),
   agy: () => join(homedir(), ".gemini", "config", "agents", "schmear.md"),
   opencode: () => join(opencodeConfigDir(), "agents", "schmear.md"),
+  cursor: () => join(cursorConfigDir(), "agents", "schmear.md"),
 };
 
 /** A host's subagent definition; Antigravity's names the server command itself, so it carries `entry`. */
@@ -117,6 +120,11 @@ const SITES: Record<AgentId, string> = {
   grok: "at grok.com",
   agy: "in your Google account",
   opencode: "at opencode.ai",
+  cursor: "at cursor.com",
+};
+
+const CLI_NAMES: Partial<Record<AgentId, string>> = {
+  cursor: "cursor-agent",
 };
 
 type Found = Awaited<ReturnType<AgentAdapter["find"]>>;
@@ -172,7 +180,7 @@ export async function init(
       let checked = 0;
       const detected = await Promise.all(
         ids.map(async (id) => {
-          const bin = await findExecutableOnPath(id);
+          const bin = await findExecutableOnPath(CLI_NAMES[id] ?? id);
           const found = bin ? await adapters[id].find(bin) : undefined;
           update(`Looking for agent CLIs (${++checked}/${ids.length})`);
           return { id, bin, found };
@@ -226,7 +234,7 @@ export async function init(
   }
   if (hosts.size === 0) {
     throw new Error(
-      "Found none of claude, codex, grok, agy or opencode on your PATH. Install one and sign in, then run schmear init again.",
+      "Found none of claude, codex, grok, agy, opencode or cursor on your PATH. Install one and sign in, then run schmear init again.",
     );
   }
 
@@ -286,7 +294,14 @@ export async function init(
       ids.flatMap((id, n) => {
         if (workers.includes(id)) {
           return [
-            [defaultId(id), { consent: chosen.includes(defaultId(id)), path: hosts.get(id) as string }],
+            [
+              defaultId(id),
+              {
+                ...prior.agents[defaultId(id)],
+                consent: chosen.includes(defaultId(id)),
+                path: hosts.get(id) as string,
+              },
+            ],
           ];
         }
         const kept = undetected[n];
@@ -466,6 +481,10 @@ export async function init(
         command: [entry.command, ...entry.args],
         timeout: { execution: TIMEOUT_S * 1000 },
       }),
+    cursor: () =>
+      registerJson(HOST_CONFIGS.cursor(), ["mcpServers"], {
+        ...entry,
+      }),
   };
   const list: Record<AgentId, string[]> = {
     claude: ["mcp", "get", "schmear"],
@@ -473,6 +492,7 @@ export async function init(
     grok: ["mcp", "list"],
     agy: ["mcp", "list"],
     opencode: ["debug", "config", "--standalone"],
+    cursor: ["mcp", "list"],
   };
   const skill = await readFile(SKILL, "utf8");
   const hostNames = [...hosts.keys()].map((id) => HOSTS[id]);
@@ -788,6 +808,7 @@ export async function uninstall(opts: { yes: boolean }, io: InitIO, sys: Sys = S
     grok: () => unregisterToml(HOST_CONFIGS.grok()),
     agy: () => unregisterJson(HOST_CONFIGS.agy(), ["mcpServers"]),
     opencode: () => unregisterJson(HOST_CONFIGS.opencode(), ["mcp", "servers"]),
+    cursor: () => unregisterJson(HOST_CONFIGS.cursor(), ["mcpServers"]),
   };
   const removed = await io.task(
     "Removing schmear from hosts",

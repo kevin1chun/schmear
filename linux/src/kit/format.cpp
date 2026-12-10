@@ -199,6 +199,8 @@ QString hostName(const QString &id)
         return QStringLiteral("OpenCode");
     if (id == QLatin1String("agy"))
         return QStringLiteral("Antigravity");
+    if (id == QLatin1String("cursor"))
+        return QStringLiteral("Cursor");
     return id;
 }
 

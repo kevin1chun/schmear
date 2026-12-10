@@ -307,7 +307,7 @@ describe("readConfig", () => {
       ],
       [
         { tiers: [["bogus:haiku@medium"]] },
-        `malformed config ${path}: tier 1 entry "bogus:haiku@medium": unknown lane key "bogus" (one of claude, codex, grok, agy-gemini, agy-3p, opencode-go, claude-credits, gemini-credits)`,
+        `malformed config ${path}: tier 1 entry "bogus:haiku@medium": unknown lane key "bogus" (one of claude, codex, grok, agy-gemini, agy-3p, opencode-go, cursor, claude-credits, gemini-credits)`,
       ],
       [
         { tiers: [["claude:haiku@low", "claude:haiku@high"]] },

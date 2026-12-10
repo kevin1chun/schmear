@@ -164,6 +164,7 @@ const {
 } = await import("../src/init.ts");
 const { PASTE } = await import("../src/console.ts");
 const { readCommand } = await import("../src/keystore.ts");
+const { hostStatus, hostWarnings } = await import("../src/hosts.ts");
 const { stateDir } = await import("../src/state.ts");
 const { formatDate, renderQuotas } = await import("../src/view.ts");
 const { cliUsageText, snapshot: usageSnapshot } = await import("../src/server.ts");
@@ -442,7 +443,7 @@ describe("init", () => {
       for (const yes of [true, false]) {
         await assert.rejects(
           runInit(yes),
-          /^Error: Found none of claude, codex, grok, agy or opencode on your PATH\. Install one and sign in, then run schmear init again\.$/,
+          /^Error: Found none of claude, codex, grok, agy, opencode or cursor on your PATH\. Install one and sign in, then run schmear init again\.$/,
         );
       }
       for (const f of files) assert.equal(existsSync(f), false, f);
@@ -3403,6 +3404,110 @@ describe("renderQuotas and wrap", () => {
     const styled = `  ${paint(true, "cyan", "hello")} ${paint(true, "green", "world")}`;
     assert.equal(wrap(styled, 15), styled);
     assert.equal(wrap("  alpha beta gamma", 12), "  alpha beta\n  gamma");
+  });
+});
+
+describe("cursor-agent host and worker support", () => {
+  it("registers, checks status, preserves user entries, and uninstalls cursor-agent", async () => {
+    const cursorBin = join(bin, "cursor-agent");
+    const cursorJson = join(home, ".cursor", "mcp.json");
+    const cursorSkill = join(home, ".cursor", "skills", "schmear", "SKILL.md");
+    const cursorAgent = join(home, ".cursor", "agents", "schmear.md");
+    writeFileSync(
+      cursorBin,
+      `${prelude("cursor-agent")}
+if (args[0] === "--version") { console.log("2026.12.02-test"); process.exit(0); }
+if (args[0] === "status") { console.log("✓ Logged in as test@example.com\\nTeam: Acme"); process.exit(0); }
+if (args.join(" ") === "mcp list") {
+  const f = ${JSON.stringify(cursorJson)};
+  const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")).mcpServers ?? {} : {};
+  for (const name of Object.keys(s)) console.log(name + ": ready");
+}
+`,
+    );
+    chmodSync(cursorBin, 0o755);
+    mkdirSync(dirname(cursorJson), { recursive: true });
+    writeFileSync(cursorJson, JSON.stringify({ mcpServers: { other: { command: "/bin/true" } } }, null, 2));
+    mkdirSync(dirname(cliPath), { recursive: true });
+    writeFileSync(cliPath, "");
+    rmSync(configJson, { force: true });
+    try {
+      const first = await runInit(true);
+      assert.match(first.out, /cursor/);
+      assert.match(first.out, /Cursor\s+registered · skill installed · agent installed/);
+
+      const mcp = JSON.parse(readFileSync(cursorJson, "utf8")) as {
+        mcpServers: Record<string, { command: string; args?: string[] }>;
+      };
+      assert.deepEqual(mcp.mcpServers.other, { command: "/bin/true" });
+      assert.deepEqual(mcp.mcpServers.schmear, { command: process.execPath, args: [cliPath, "serve"] });
+      assert.equal(readFileSync(cursorSkill, "utf8"), skillText);
+      assert.equal(existsSync(cursorAgent), true);
+
+      const cfg = JSON.parse(readFileSync(configJson, "utf8")) as {
+        agents: Record<string, { consent: boolean; path: string }>;
+      };
+      assert.equal(cfg.agents["cursor@default"]?.consent, true);
+      assert.equal(cfg.agents["cursor@default"]?.path, cursorBin);
+
+      const statuses = await hostStatus();
+      assert.ok(statuses.some((h) => h.id === "cursor" && h.status === "ok"));
+
+      const second = await runInit(true);
+      assert.match(second.out, /Cursor\s+already registered · skill current · agent current/);
+
+      // Stale command path is reported by hostStatus() and hostWarnings().
+      writeFileSync(
+        cursorJson,
+        JSON.stringify({
+          mcpServers: {
+            other: { command: "/bin/true" },
+            schmear: { command: "/nonexistent/node", args: [cliPath, "serve"] },
+          },
+        }),
+      );
+      const staleStatuses = await hostStatus();
+      assert.ok(staleStatuses.some((h) => h.id === "cursor" && h.status === "stale"));
+      const warnings = await hostWarnings();
+      assert.ok(warnings.some((w) => w.includes("Cursor can't reach schmear")));
+
+      const removed = await scripted([], (io) => uninstall({ yes: true }, io));
+      assert.match(removed.out, /Cursor\s+removed/);
+      const afterUninstall = JSON.parse(readFileSync(cursorJson, "utf8")) as {
+        mcpServers: Record<string, unknown>;
+      };
+      assert.deepEqual(afterUninstall.mcpServers, { other: { command: "/bin/true" } });
+      assert.equal(existsSync(cursorSkill), false);
+      assert.equal(existsSync(cursorAgent), false);
+    } finally {
+      rmSync(cursorBin, { force: true });
+      rmSync(join(home, ".cursor"), { recursive: true, force: true });
+    }
+  });
+
+  it("warns when cursor mcp list omits schmear", async () => {
+    const cursorBin = join(bin, "cursor-agent");
+    writeFileSync(
+      cursorBin,
+      `${prelude("cursor-agent")}
+if (args[0] === "--version") { console.log("2026.12.02-test"); process.exit(0); }
+if (args[0] === "status") { console.log("✓ Logged in as test@example.com"); process.exit(0); }
+if (args.join(" ") === "mcp list") {
+  console.log("no servers");
+}
+`,
+    );
+    chmodSync(cursorBin, 0o755);
+    mkdirSync(dirname(cliPath), { recursive: true });
+    writeFileSync(cliPath, "");
+    rmSync(configJson, { force: true });
+    try {
+      const res = await runInit(true);
+      assert.match(res.out, /does not list schmear yet/);
+    } finally {
+      rmSync(cursorBin, { force: true });
+      rmSync(join(home, ".cursor"), { recursive: true, force: true });
+    }
   });
 });
 

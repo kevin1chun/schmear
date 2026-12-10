@@ -6,7 +6,18 @@ import { runWorker } from "./acp.ts";
 import { permit } from "./agents/permit.ts";
 import { type CreditRun, openCreditRun, parseCredits, readCreditPools } from "./credit.ts";
 import { DEFAULT_MAX_PER_POOL, type PoolRow, route } from "./router.ts";
-import { readConfig, readOffered, stateDir, USAGE_ROUTE_MS, usage, writeOffered } from "./state.ts";
+import {
+  cycleBounds,
+  dropUsage,
+  readConfig,
+  readCycleSpend,
+  readOffered,
+  recordSpend,
+  stateDir,
+  USAGE_ROUTE_MS,
+  usage,
+  writeOffered,
+} from "./state.ts";
 import { appendTask, otherRunningLanes, type TaskLine } from "./tasks.ts";
 import { candidates, DEFAULT_TIERS, parseTiers, pinned } from "./tiers.ts";
 import {
@@ -28,11 +39,13 @@ import {
   type LaneKey,
   type LaunchSpec,
   type Offered,
+  type Pool,
   parseCreditPool,
   parseInstance,
   type SessionHandle,
   type TaskResult,
   type UsageReading,
+  type Window,
 } from "./types.ts";
 import { errorMessage, isExecutable, unreadable } from "./util.ts";
 
@@ -338,8 +351,44 @@ export async function loadRouting(adapters: Partial<Record<AgentId, AgentAdapter
     const { agent, account } = parseInstance(instance) as { agent: AgentId; account: string };
     const adapter = adapters[agent] as AgentAdapter;
     const readAccount = async (): Promise<UsageReading> => {
+      const entry = config.agents[instance];
+      const now = Date.now();
+      const applyBudget = async (basePools: Pool[]): Promise<Pool[]> => {
+        if (entry?.budgetUsd === undefined) return basePools;
+        const cycle = cycleBounds(now, entry.resetDay ?? 1);
+        const tracked = await readCycleSpend(instance, cycle.start);
+        const spentMonth = (entry.spentUsd ?? 0) + tracked;
+        const left = Math.max(0, entry.budgetUsd - spentMonth);
+        const remaining = Math.max(0, Math.min(1, left / entry.budgetUsd));
+        const windows: Window[] = [
+          { kind: "period", remaining, resetsAt: cycle.end, periodHours: cycle.periodHours },
+        ];
+        const usd = { left, granted: entry.budgetUsd, spentMonth, estimated: true as const };
+        return basePools.map((p) => ({ ...p, windows, usd, unmetered: true }));
+      };
+      if (entry?.billing === "unmetered") {
+        const keys = LANE_KEYS.filter((k) => !isCreditKey(k) && agentOf(k) === agent);
+        const windows: Window[] = [{ kind: "period", remaining: 1, resetsAt: null, periodHours: 168 }];
+        const basePools: Pool[] = keys.map((key) => ({
+          id: keyId(key, account),
+          agent,
+          account,
+          keys: [key],
+          windows,
+          unmetered: true,
+        }));
+        return {
+          agent,
+          account,
+          fetchedAt: now,
+          pools: await applyBudget(basePools),
+          warnings: [],
+          source: entry.budgetUsd !== undefined ? "budget" : "unmetered",
+        };
+      }
       const reading = await adapter.readUsage(binOf(instance), envOf(instance));
-      const pools = reading.pools.map((p) => ({ ...p, id: keyId(p.id, account), account }));
+      const basePools = reading.pools.map((p) => ({ ...p, id: keyId(p.id, account), account }));
+      const pools = reading.error === undefined ? await applyBudget(basePools) : basePools;
       return { ...reading, account, pools };
     };
     readings.set(instance, await usage(instance, readAccount, maxAgeMs));
@@ -606,6 +655,18 @@ export async function delegate(
           const settled = await credit.settle(run, costUsd);
           poolStopped = settled.stopped;
           if (settled.note) notes.push(settled.note);
+        } else if (
+          costUsd !== undefined &&
+          costUsd > 0 &&
+          config.agents[instanceId(agentId, current.account)]?.budgetUsd !== undefined
+        ) {
+          const inst = instanceId(agentId, current.account);
+          try {
+            await recordSpend(inst, costUsd);
+            await dropUsage(inst);
+          } catch (err) {
+            notes.push(`${inst} spend ledger write failed: ${errorMessage(err)}`);
+          }
         }
 
         if (run.offered) {

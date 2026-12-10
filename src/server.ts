@@ -262,10 +262,13 @@ async function usageState(
     const instance = parseInstance(id);
     return instance && instance.account !== DEFAULT_ACCOUNT ? [instance] : [];
   });
-  const blocks = Object.values(adapters).flatMap((adapter) => [
+  const allBlocks = Object.values(adapters).flatMap((adapter) => [
     block(instanceId(adapter.id, DEFAULT_ACCOUNT)),
     ...accounts.filter((a) => a.agent === adapter.id).map((a) => block(instanceId(a.agent, a.account))),
   ]);
+  const blocks = config.hideInactive
+    ? allBlocks.filter((b) => b.skipped !== "not configured" && b.skipped !== "no consent")
+    : allBlocks;
   const tierKeys = new Set(tiers.flat().map((e) => e.key));
   const creditBlocks = [...credits].map(([id, reading]) => {
     const key = config.tiers !== undefined && creditPools.has(id) ? parseCreditPool(id)?.key : undefined;

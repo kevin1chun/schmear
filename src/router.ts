@@ -158,7 +158,13 @@ export function route(input: {
       const paces = own.flatMap((u) => (u.pace === null ? [] : [u.pace]));
       // A lane needs its own pool; a reading without its own pool id makes it ineligible.
       if (!own.some((u) => u.pool.id === kid) || paces.length < own.length) continue;
-      const undated = own.some((u) => isCredit(u.pool) && u.pool.windows.some((w) => w.resetsAt === null));
+      const isFallbackUnmetered = (p: Pool) =>
+        Boolean(p.unmetered) && config.agents[instanceId(p.agent, p.account)]?.priority !== "normal";
+      const undated = own.some(
+        (u) =>
+          (isCredit(u.pool) && u.pool.windows.some((w) => w.resetsAt === null)) ||
+          isFallbackUnmetered(u.pool),
+      );
       eligible.push({ lane, pace: Math.min(...paces), pools: new Set(own.map((u) => u.pool.id)), undated });
     }
     if (eligible.length === 0) return null;

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { workerEnv } from "../acp.ts";
+import { cycleBounds } from "../state.ts";
 import type { AgentAdapter, AgentReading, Lane, LaunchSpec, Window, WorkerFailure } from "../types.ts";
 import {
   errorMessage,
@@ -165,6 +166,31 @@ function codexWindow(raw: unknown, name: string, reached: boolean): Window | str
   return window(reached ? 100 : usedPercent, resetsAtMs, kind, windowDurationMins / 60);
 }
 
+function codexIndividualPool(
+  raw: unknown,
+  reached: boolean,
+  now: number,
+): { window: Window; name?: string; usd?: { left: number; granted: number; spentMonth: number } } | null {
+  if (!isRecord(raw)) return null;
+  const limit = Number(raw.limit);
+  const used = Number(raw.used);
+  if (!Number.isFinite(limit) || !(limit > 0) || !Number.isFinite(used) || used < 0) return null;
+  const left = Math.max(0, limit - used);
+  const usedPercent = reached ? 100 : Math.max(0, Math.min(100, (used / limit) * 100));
+  const resetsAtMs =
+    typeof raw.resetsAt === "number" && Number.isFinite(raw.resetsAt) && raw.resetsAt > 0
+      ? raw.resetsAt * 1000
+      : null;
+  const w = window(usedPercent, resetsAtMs, "period", cycleBounds(now, 1).periodHours);
+  const unit = typeof raw.unit === "string" ? raw.unit.toLowerCase() : "";
+  if (unit === "usd" || unit === "dollar" || unit === "dollars") {
+    return { window: w, usd: { left, granted: limit, spentMonth: used } };
+  }
+  const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
+  const label = unit === "credit" || unit === "credits" ? "credits" : unit || "units";
+  return { window: w, name: `${fmt(left)} of ${fmt(limit)} ${label} left (${fmt(used)} used)` };
+}
+
 /** Maps the `account/rateLimits/read` result to a reading (spec 8.2): the pool comes from `rateLimits` only. */
 export function parseCodexUsage(raw: unknown, now: number): AgentReading {
   const limits = isRecord(raw) ? raw.rateLimits : undefined;
@@ -184,9 +210,6 @@ export function parseCodexUsage(raw: unknown, now: number): AgentReading {
       windows.push(w);
     }
   }
-  if (windows.length === 0) {
-    return unreadable("codex", "Codex reports no rate-limit window", [], now);
-  }
   const warnings: string[] = [];
   const ownId = typeof limits.limitId === "string" ? limits.limitId : "codex";
   const byId = isRecord(raw) ? raw.rateLimitsByLimitId : undefined;
@@ -194,6 +217,27 @@ export function parseCodexUsage(raw: unknown, now: number): AgentReading {
     if (id !== ownId) {
       warnings.push(`Codex reports another limit '${id}'; not used for routing`);
     }
+  }
+  if (windows.length === 0) {
+    const ind = codexIndividualPool(limits.individualLimit, reached, now);
+    if (ind) {
+      return {
+        agent: "codex",
+        fetchedAt: now,
+        pools: [
+          {
+            id: "codex",
+            agent: "codex",
+            keys: ["codex"],
+            windows: [ind.window],
+            ...(ind.name ? { name: ind.name } : {}),
+            ...(ind.usd ? { usd: ind.usd } : {}),
+          },
+        ],
+        warnings,
+      };
+    }
+    return unreadable("codex", "Codex reports no rate-limit window", [], now);
   }
   const spendOn = codexCreditsOn(limits.credits);
   return {

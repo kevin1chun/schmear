@@ -72,6 +72,7 @@ const KEYS: Record<AgentId, LaneKey[]> = {
   grok: ["grok"],
   agy: ["agy-gemini", "agy-3p"],
   opencode: ["opencode-go"],
+  cursor: ["cursor"],
 };
 
 /** One pool on every lane key of the agent, with one weekly window, as the adapter reads it. */
