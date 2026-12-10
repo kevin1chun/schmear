@@ -11,7 +11,9 @@ import {
   dropUsage,
   readConfig,
   readCycleSpend,
+  readExhaustedAt,
   readOffered,
+  recordExhausted,
   recordSpend,
   stateDir,
   USAGE_ROUTE_MS,
@@ -53,6 +55,11 @@ export const MAX_DESCRIPTION_CHARS = 80;
 const MAX_STDERR_LINES = 20;
 const MAX_ERROR_CHARS = 2048;
 const SLOT_POLL_MS = 2_000;
+// Not the billing cycle: the user may raise the limit, so a stale marker costs at most a day.
+const EXHAUSTED_MS = 24 * 3_600_000;
+/** A reading with no vendor window (`billing: "unmetered"`, Cursor without a team read) never shows a spend limit it hit. */
+const noVendorWindow = (r: UsageReading | undefined): boolean =>
+  r?.source === "unmetered" || r?.source === "budget";
 
 const held = new Map<string, number>(); // lane id → tasks of this process holding it, across concurrent calls
 const wakers = new Set<() => void>();
@@ -379,11 +386,34 @@ export async function loadRouting(adapters: Partial<Record<AgentId, AgentAdapter
         const spentMonth = (entry.spentUsd ?? 0) + tracked;
         const left = Math.max(0, entry.budgetUsd - spentMonth);
         const remaining = Math.max(0, Math.min(1, left / entry.budgetUsd));
-        const windows: Window[] = [
-          { kind: "period", remaining, resetsAt: cycle.end, periodHours: cycle.periodHours },
-        ];
+        const budget: Window = {
+          kind: "period",
+          remaining,
+          resetsAt: cycle.end,
+          periodHours: cycle.periodHours,
+        };
         const usd = { left, granted: entry.budgetUsd, spentMonth, estimated: true as const };
-        return basePools.map((p) => ({ ...p, windows, usd, unmetered: true }));
+        // A synthetic unmetered pool's window is a placeholder; a vendor's windows still bind under the budget.
+        return basePools.map((p) =>
+          entry.billing === "unmetered"
+            ? { ...p, windows: [budget], usd, unmetered: true }
+            : { ...p, windows: [...p.windows, budget], usd: p.usd ?? usd, unmetered: true },
+        );
+      };
+      /** Holds a reading with no vendor window at 0 for 24 h after a spend-limit marker. */
+      const applyExhausted = async (r: UsageReading): Promise<UsageReading> => {
+        const at = await readExhaustedAt(instance);
+        if (at === undefined || now - at >= EXHAUSTED_MS || !noVendorWindow(r)) return r;
+        const until = at + EXHAUSTED_MS;
+        const held: Window = { kind: "period", remaining: 0, resetsAt: until, periodHours: 24 };
+        return {
+          ...r,
+          pools: r.pools.map((p) => ({ ...p, windows: [...p.windows, held] })),
+          warnings: [
+            ...r.warnings,
+            `${instance} reported its spend limit at ${new Date(at).toISOString()}; schmear tries it again after ${new Date(until).toISOString()}`,
+          ],
+        };
       };
       if (entry?.billing === "unmetered") {
         const keys = LANE_KEYS.filter((k) => !isCreditKey(k) && agentOf(k) === agent);
@@ -396,19 +426,25 @@ export async function loadRouting(adapters: Partial<Record<AgentId, AgentAdapter
           windows,
           unmetered: true,
         }));
-        return {
+        return applyExhausted({
           agent,
           account,
           fetchedAt: now,
           pools: await applyBudget(basePools),
           warnings: [],
           source: entry.budgetUsd !== undefined ? "budget" : "unmetered",
-        };
+        });
       }
-      const reading = await adapter.readUsage(binOf(instance), envOf(instance));
+      const raw = await adapter.readUsage(binOf(instance), envOf(instance));
+      const reading =
+        raw.spends === undefined
+          ? raw
+          : entry?.allowSpend === true
+            ? { ...raw, warnings: [...raw.warnings, raw.spends] }
+            : { ...raw, error: raw.spends };
       const basePools = reading.pools.map((p) => ({ ...p, id: keyId(p.id, account), account }));
-      const pools = reading.error === undefined ? await applyBudget(basePools) : basePools;
-      return { ...reading, account, pools };
+      if (reading.error !== undefined) return { ...reading, account, pools: basePools };
+      return applyExhausted({ ...reading, account, pools: await applyBudget(basePools) });
     };
     fresh.set(instance, await usage(instance, readAccount, maxAgeMs));
     const ordered = instances.flatMap(({ id }) => {
@@ -498,8 +534,20 @@ export async function delegate(
   ctx: DelegateContext,
   adapters: Partial<Record<AgentId, AgentAdapter>>,
 ): Promise<TaskResult[]> {
-  const { config, tiers, offered, creditPools, credits, binOf, envOf, loginOf, read, lanes, routeTasks } =
-    await loadRouting(adapters);
+  const {
+    config,
+    tiers,
+    offered,
+    creditPools,
+    readings,
+    credits,
+    binOf,
+    envOf,
+    loginOf,
+    read,
+    lanes,
+    routeTasks,
+  } = await loadRouting(adapters);
   const handles = await validateInput(input, adapters, tiers.length);
 
   const exclude = new Set<string>();
@@ -665,7 +713,12 @@ export async function delegate(
           signal: ctx.signal,
           permit: (req, turn) => permit(req, turn, { who, ask: ctx.ask, note: (text) => notes.push(text) }),
           onRateLimit: (rateLimit, cancel) => {
-            if (adapter.quotaRateLimit?.(rateLimit)) {
+            if (
+              adapter.quotaRateLimit?.(
+                rateLimit,
+                config.agents[instanceId(agentId, current.account)]?.allowSpend === true,
+              )
+            ) {
               overage = true;
               cancel();
             }
@@ -717,6 +770,14 @@ export async function delegate(
             continue;
           }
           if (overage || poolStopped || (failure && adapter.classifyFailure(failure) === "quota")) {
+            const inst = readOf(current);
+            if (noVendorWindow(readings.get(inst))) {
+              try {
+                await recordExhausted(inst);
+              } catch (err) {
+                notes.push(`${inst} spend-limit marker write failed: ${errorMessage(err)}`);
+              }
+            }
             // The key is dead for every model, even if the "exhausted" ledger line failed to write.
             await quota(current, poolStopped ? currentKey : current.id);
             continue;

@@ -68,7 +68,7 @@ export interface Pool {
   keys: LaneKey[]; // lanes of these keys draw on it
   models?: string[]; // only lanes running one of these model values; undefined = every model
   windows: Window[];
-  unmetered?: boolean; // enterprise, team, or usage-billed account without a consumer weekly quota window
+  unmetered?: boolean; // billed in dollars with no weekly window (enterprise, team spend); ranked as fallback
   name?: string; // a credit pool's org name or billing account
   // a credit pool's balance; expiring: what of `left` expires at the window's reset; grant, purchased: what is left of
   // each; spentMonth: month-to-date spend; estimated: no session read it, so it is the last read minus the ledger since
@@ -96,7 +96,10 @@ export interface UsageReading {
 
 /** An adapter's reading: `read` (delegate.ts) sets the account and suffixes pool ids with it. */
 export type AgentPool = Omit<Pool, "account">;
-export type AgentReading = Omit<UsageReading, "account" | "pools"> & { pools: AgentPool[] };
+export type AgentReading = Omit<UsageReading, "account" | "pools"> & {
+  pools: AgentPool[];
+  spends?: string; // routing here can spend paid money beyond the plan, and how; needs the account's allowSpend
+};
 
 /** A parsed tier-list entry `key:model@effort`; model and effort are the provider's own option values. */
 export interface Entry {
@@ -200,7 +203,7 @@ export interface AgentAdapter {
   readUsage(bin: string, env?: Record<string, string>): Promise<AgentReading>; // always reads (delegate.ts caches); never throws
   launch(lane: Lane, cwd: string, bin: string, env?: Record<string, string>): Promise<LaunchSpec>;
   classifyFailure(f: WorkerFailure): "quota" | "failed";
-  quotaRateLimit?(rateLimit: unknown): boolean; // a live rate-limit notice that ends the run as quota (§10 step 6)
+  quotaRateLimit?(rateLimit: unknown, allowSpend: boolean): boolean; // a live rate-limit notice that ends the run as quota (§10 step 6)
 }
 
 export interface DelegateInput {

@@ -112,6 +112,7 @@ Edit the list from a script or app: `schmear tiers --json` (or `schmear tiers` w
     "opencode-go:opencode-go/claude-haiku-5-5@medium",
     "opencode-go:opencode-go/gpt-6-luna@max",
     "opencode-go:opencode-go/grok-4.7@medium",
+    "cursor:grok-4.7-medium@medium",
     "claude-credits:haiku@medium",
     "gemini-credits:gemini-4-hydrogen@high"
   ],
@@ -120,6 +121,7 @@ Edit the list from a script or app: `schmear tiers --json` (or `schmear tiers` w
     "codex:gpt-6.1-terra@medium",
     "agy-gemini:gemini-4-hydrogen@medium",
     "agy-3p:claude-sonnet-5-5@medium",
+    "cursor:gpt-6.1-terra-medium@medium",
     "claude-credits:sonnet@medium",
     "gemini-credits:gemini-4-hydrogen@high"
   ],
@@ -128,6 +130,7 @@ Edit the list from a script or app: `schmear tiers --json` (or `schmear tiers` w
     "codex:gpt-6.1-terra@max",
     "agy-gemini:gemini-4-hydrogen@high",
     "agy-3p:claude-opus-5-5@medium",
+    "cursor:claude-opus-5-5-medium@medium",
     "claude-credits:opus@medium",
     "gemini-credits:gemini-4-hydrogen@high"
   ],
@@ -135,6 +138,7 @@ Edit the list from a script or app: `schmear tiers --json` (or `schmear tiers` w
     "claude:fable@medium",
     "codex:gpt-6.2-sol@xhigh",
     "agy-gemini:gemini-4-carbon@medium",
+    "cursor:gpt-6.2-sol-xhigh@xhigh",
     "claude-credits:fable@medium",
     "gemini-credits:gemini-4-carbon@high"
   ]

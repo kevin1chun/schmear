@@ -150,16 +150,17 @@ Because pools differ inside agy, the list keys agy by its spec §8.4 lanes: `agy
 | other `opencode-go` models (MiniMax, MiMo, Hy, Step, LongCat, `gpt-5.6-luna`) | not read | not read | Excluded: unrated. The `*-contributor` Muse Spark models also train on your data and the `*-free` ones carry no allowance. |
 | gemini-3.8-flash | low 23, medium 30, high 31 | 158.81 (156.82–161.01) | Excluded: AA marks it deprecated, so its scores are not maintained. |
 | gpt-oss-120b-medium | high 4 | 140.2 | Excluded: below tier 1. |
+| cursor: `grok-4.7-medium`, `gpt-6.1-terra-medium`, `claude-opus-5-5-medium`, `gpt-6.2-sol-xhigh` (source: `cursor-agent --list-models`, 2026-12-10) | The native rows above for the same model and effort. | as native | One entry per tier, each a model the native tier already rates; Cursor's id carries the effort, which its launch ignores. Fable models are excluded: Cursor marks them NO ZDR. |
 | orchestrators | no score | no score | Excluded: unrated. |
 
 Entries are `lane:model@effort`, using the provider's own values. `claude-credits` mirrors `claude`. `opencode-go` lists every Go model that clears a tier rather than only the weakest, after `agy-3p`, ordered by the model's Go monthly limit, largest first (glm-5.3 $200, deepseek-v4.1-flash $100, the rest $15 on the Go plan; `GET https://opencode.ai/inference/go/v1/models` `go.monthly_usage`, read 2026-11-25). Go counts a request's list-price cost against that model's limit as a share of one allowance (`DOCS/console/go.mdx:118–129`), so a model with a larger limit uses less of it, and the router takes the first entry of a tier in list order (spec §9.2). The open-weight scores are AA v5.0.2, read 2026-11-25; the index shows the same Fable 5.2 `max` of 65 as v5.0.1.
 
 | tier | entries |
 |---|---|
-| 1 | `claude:haiku@medium`, `codex:gpt-6-luna@max`, `grok:grok-4.7@medium`, `agy-gemini:gemini-4-hydrogen@medium`, `agy-3p:claude-sonnet-5-5@medium`, `opencode-go:opencode-go/glm-5.3@max`, `opencode-go:opencode-go/deepseek-v4.1-flash@high`, `opencode-go:opencode-go/claude-haiku-5-5@medium`, `opencode-go:opencode-go/gpt-6-luna@max`, `opencode-go:opencode-go/grok-4.7@medium`, `claude-credits:haiku@medium` |
-| 2 | `claude:sonnet@medium`, `codex:gpt-6.1-terra@medium`, `agy-gemini:gemini-4-hydrogen@medium`, `agy-3p:claude-sonnet-5-5@medium`, `claude-credits:sonnet@medium` |
-| 3 | `claude:opus@medium`, `codex:gpt-6.1-terra@max`, `agy-gemini:gemini-4-hydrogen@high`, `agy-3p:claude-opus-5-5@medium`, `claude-credits:opus@medium` |
-| 4 | `claude:fable@medium`, `codex:gpt-6.2-sol@xhigh`, `agy-gemini:gemini-4-carbon@medium`, `claude-credits:fable@medium` |
+| 1 | `claude:haiku@medium`, `codex:gpt-6-luna@max`, `grok:grok-4.7@medium`, `agy-gemini:gemini-4-hydrogen@medium`, `agy-3p:claude-sonnet-5-5@medium`, `opencode-go:opencode-go/glm-5.3@max`, `opencode-go:opencode-go/deepseek-v4.1-flash@high`, `opencode-go:opencode-go/claude-haiku-5-5@medium`, `opencode-go:opencode-go/gpt-6-luna@max`, `opencode-go:opencode-go/grok-4.7@medium`, `cursor:grok-4.7-medium@medium`, `claude-credits:haiku@medium` |
+| 2 | `claude:sonnet@medium`, `codex:gpt-6.1-terra@medium`, `agy-gemini:gemini-4-hydrogen@medium`, `agy-3p:claude-sonnet-5-5@medium`, `cursor:gpt-6.1-terra-medium@medium`, `claude-credits:sonnet@medium` |
+| 3 | `claude:opus@medium`, `codex:gpt-6.1-terra@max`, `agy-gemini:gemini-4-hydrogen@high`, `agy-3p:claude-opus-5-5@medium`, `cursor:claude-opus-5-5-medium@medium`, `claude-credits:opus@medium` |
+| 4 | `claude:fable@medium`, `codex:gpt-6.2-sol@xhigh`, `agy-gemini:gemini-4-carbon@medium`, `cursor:gpt-6.2-sol-xhigh@xhigh`, `claude-credits:fable@medium` |
 
 ## 4. List as data
 

@@ -218,6 +218,8 @@ export function parseCodexUsage(raw: unknown, now: number): AgentReading {
       warnings.push(`Codex reports another limit '${id}'; not used for routing`);
     }
   }
+  const spendOn = codexCreditsOn(limits.credits);
+  const spends = spendOn === undefined ? {} : { spends: spendOn };
   if (windows.length === 0) {
     const ind = codexIndividualPool(limits.individualLimit, reached, now);
     if (ind) {
@@ -230,26 +232,27 @@ export function parseCodexUsage(raw: unknown, now: number): AgentReading {
             agent: "codex",
             keys: ["codex"],
             windows: [ind.window],
+            unmetered: true,
             ...(ind.name ? { name: ind.name } : {}),
             ...(ind.usd ? { usd: ind.usd } : {}),
           },
         ],
         warnings,
+        ...spends,
       };
     }
     return unreadable("codex", "Codex reports no rate-limit window", [], now);
   }
-  const spendOn = codexCreditsOn(limits.credits);
   return {
     agent: "codex",
     fetchedAt: now,
     pools: [{ id: "codex", agent: "codex", keys: ["codex"], windows }],
     warnings,
-    ...(spendOn === undefined ? {} : { error: spendOn }),
+    ...spends,
   };
 }
 
-/** Codex spends credits past the plan limit, so held credits skip Codex (§8.2 spend guard). */
+/** Codex spends credits past the plan limit; a reading with credits sets `spends`, which delegate gates on `allowSpend`. */
 export function codexCreditsOn(credits: unknown): string | undefined {
   if (!isRecord(credits) || (credits.hasCredits !== true && credits.unlimited !== true)) {
     return undefined;
@@ -417,7 +420,7 @@ export function parseCodexWham(raw: unknown, now: number): AgentReading {
     fetchedAt: now,
     pools: [{ id: "codex", agent: "codex", keys: ["codex"], windows }],
     warnings,
-    ...(spendOn === undefined ? {} : { error: spendOn }),
+    ...(spendOn === undefined ? {} : { spends: spendOn }),
   };
 }
 
