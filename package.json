@@ -1,6 +1,6 @@
 {
   "name": "schmear",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Optimize your weekly AI budgets by delegating to subagents across your subscriptions intelligently.",
   "license": "MIT",
   "repository": {
