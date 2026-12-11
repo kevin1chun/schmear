@@ -54,10 +54,11 @@ A worker runs under its own CLI's permission mode and sandbox, not yours, and ca
 
 Pick the lowest `tier` that will do the job well. Every tier above that shuts out subscriptions that could have run the task, and their unused quota is what schmear exists to spend.
 
-- 1: mechanical work with an exact spec, such as a rename, formatting, or simple tests.
-- 2: typical feature work, tests, reviews and research.
-- 3: hard debugging, subtle concurrency, design decisions.
-- The top tier, 4 by default (the `delegate` description names yours): the hardest problems.
+The user sets how many tiers there are and which models each holds, so read them from the `delegate` description (the `usage` tool also lists every tier); never assume a count. From weakest to strongest:
+
+- Tier 1: mechanical work with an exact spec, such as a rename, formatting, or simple tests.
+- The tiers above it, in order: typical feature work, tests, reviews and research; then hard debugging, subtle concurrency, design decisions.
+- The top tier: the hardest problems.
 
 Independent tasks belong in one call: they run in parallel. Claude Code, Codex and Antigravity run separate `delegate` calls one at a time.
 

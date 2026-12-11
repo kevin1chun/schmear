@@ -32,4 +32,10 @@ describe("skills/schmear/SKILL.md", () => {
       assert.ok(body.includes(`\`${name}\``), `SKILL.md does not mention \`${name}\``);
     }
   });
+
+  it("names no tier above 1, since the user sets how many there are", () => {
+    const section = body.match(/## Choose the tier\n([\s\S]*?)\n## /)?.[1] ?? "";
+    assert.ok(section.length > 0);
+    assert.doesNotMatch(section, /[2-9]/);
+  });
 });
