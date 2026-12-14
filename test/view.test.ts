@@ -441,6 +441,37 @@ describe("renderQuotas", () => {
     assert.equal(off.includes("\x1b"), false);
     assert.equal(stripVTControlCharacters(renderQuotas(rows, { color: true, width: 100 })), expected);
   });
+
+  it("colours a bounded-out high-percentage pool red rather than green", () => {
+    const out = renderQuotas(
+      {
+        agents: [
+          {
+            agent: "claude",
+            name: "Claude",
+            accounts: [
+              {
+                account: "default",
+                warnings: [],
+                pools: [
+                  {
+                    id: "claude-fable@default",
+                    label: "Fable",
+                    windows: [period(0.88, thu14)],
+                    route: "pace — · out: bounded by claude@default (period window 0% left, threshold 2%)",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        unused: [],
+      },
+      { color: true, width: 120 },
+    );
+    assert.ok(out.includes("\x1b[31m"));
+    assert.equal(out.includes("\x1b[32m"), false);
+  });
   it("names the account in the credits hint on every Max account without a pool", () => {
     const account = (name: string, planCreditsUsd: number, creditsHint: boolean) => ({
       account: name,

@@ -774,6 +774,43 @@ describe("createServer", () => {
     });
   });
 
+  it("snapshot clears projectedUnused on a scoped pool bounded out by its parent", async () => {
+    const resetsAt = Date.now() + 72 * 3_600_000;
+    await withConfig(claudeConfig, async () => {
+      const adapters = {
+        claude: makeFakeAdapter(
+          () => ({ reply: "ok" }),
+          "claude",
+          async () => ({
+            agent: "claude",
+            fetchedAt: 0,
+            warnings: [],
+            pools: [
+              {
+                id: "claude",
+                agent: "claude",
+                keys: ["claude"],
+                windows: [window(100, resetsAt, "period", 168)],
+              },
+              {
+                id: "claude-fable",
+                agent: "claude",
+                keys: ["claude"],
+                models: ["fable"],
+                windows: [window(12, resetsAt, "period", 168)],
+              },
+            ],
+          }),
+        ),
+      };
+      const s = await snapshot(adapters, null, 0);
+      const fable = s.readings[0]?.pools.find((p) => p.id === "claude-fable@default");
+      assert.equal(fable?.pace, null);
+      assert.equal(fable?.status, "out: bounded by claude@default (period window 0% left, threshold 2%)");
+      assert.equal(fable?.windows[0]?.projectedUnused, null);
+    });
+  });
+
   it("snapshot adds a block per account with @account pool ids, read with the account's home", async () => {
     const config = {
       version: 1,

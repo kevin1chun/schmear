@@ -231,11 +231,15 @@ function snapshotReading(
     warnings: reading.warnings,
     pools: reading.pools.map((pool) => {
       const row = rows.get(pool.id);
+      const boundedOut = row?.status.startsWith("out: bounded by ") === true;
       return {
         id: pool.id,
         ...(pool.models ? { models: pool.models } : {}),
         ...(pool.name !== undefined ? { name: pool.name } : {}),
-        windows: pool.windows.map((w) => ({ ...w, projectedUnused: projectedUnused(w, at) })),
+        windows: pool.windows.map((w) => ({
+          ...w,
+          projectedUnused: boundedOut ? null : projectedUnused(w, at),
+        })),
         ...(pool.usd ? { usd: pool.usd } : {}),
         ...(row ? { pace: row.pace, status: row.status } : {}),
       };

@@ -333,7 +333,8 @@ export function renderQuotas(rows: QuotaRows, opts: { color: boolean; width: num
         if (pool.windows.length === 0) continue;
         const binding = pool.windows.reduce((low, w) => (w.remaining < low.remaining ? w : low));
         const pct = Math.round(binding.remaining * 100);
-        const tone = pct >= 50 ? "green" : pct >= 20 ? "yellow" : "red";
+        const isOut = pool.route?.includes("· out:") === true;
+        const tone = isOut ? "red" : pct >= 50 ? "green" : pct >= 20 ? "yellow" : "red";
         const pctStr = paint(color, tone, `${pct}%`.padStart(4));
         const label = paint(color, "dim", pool.label.padEnd(labelWidth));
 

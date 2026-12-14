@@ -290,9 +290,25 @@ describe("route: candidates", () => {
     assert.deepEqual(ids, ["claude@default:fable", "claude@default:sonnet"]);
   });
 
+  it("an out parent claude pool also marks claude-fable out instead of ok", () => {
+    const fable = pool("claude", [week(0.88, 100)], { id: "claude-fable@default", models: ["fable"] });
+    const parentOut = reading("claude", pool("claude", [week(0.01, 100)]), fable);
+    const { ids, pools } = run({
+      readings: [parentOut],
+      tasks: [candidates(3, DEFAULT, {}, "default")],
+    });
+    assert.deepEqual(ids, [null]);
+    assert.deepEqual(rowOf(pools, "claude-fable@default"), {
+      id: "claude-fable@default",
+      agent: "claude",
+      pace: null,
+      status: "out: bounded by claude@default (period window 1% left, threshold 2%)",
+    });
+  });
+
   it("an unknown-model Claude window bounds every Claude lane", () => {
     const unknown = pool("claude", [week(0.01, 100)], { id: "claude-mystery@default" });
-    const { ids } = run({
+    const { ids, pools } = run({
       readings: [claude(unknown)],
       tasks: [
         candidates(1, DEFAULT, {}, "default"),
@@ -301,6 +317,10 @@ describe("route: candidates", () => {
       ],
     });
     assert.deepEqual(ids, [null, null, null]);
+    assert.equal(
+      rowOf(pools, "claude@default")?.status,
+      "out: bounded by claude-mystery@default (period window 1% left, threshold 2%)",
+    );
   });
 
   it("a tier-2 task never gets a tier-1 lane", () => {

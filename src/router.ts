@@ -124,15 +124,43 @@ export function route(input: {
         status: `skipped: ${skip}`,
       });
     }
-    for (const p of r.pools) {
+    const readingRows = r.pools.map((p) => {
       const reserve = Math.max(config.reserve?.[p.agent] ?? RESERVE, FLOOR);
-      const row = poolRow(p, now, driver, reserve);
-      if (skip) {
-        pools.push({ ...row, pace: null, status: `skipped: ${skip}` });
-      } else {
-        pools.push(row);
-        usable.push({ pool: p, pace: row.pace });
+      return { pool: p, row: poolRow(p, now, driver, reserve) };
+    });
+    // An unscoped pool (e.g. `claude@default` or an unknown-model window) bounds every other pool
+    // sharing its key on the same account: if the unscoped pool is out, those pools cannot report `ok`.
+    const unscopedOut = new Map<string, PoolRow>();
+    for (const { pool: p, row } of readingRows) {
+      if (p.models || row.pace !== null || !row.status.startsWith("out: ")) continue;
+      for (const k of p.keys) {
+        const kid = keyId(k, p.account);
+        // Prefer the primary key pool (e.g. `claude@default`) as the named blocker when multiple are out.
+        if (!unscopedOut.has(kid) || p.id === kid) unscopedOut.set(kid, row);
       }
+    }
+    for (const { pool: p, row: raw } of readingRows) {
+      if (skip) {
+        pools.push({ ...raw, pace: null, status: `skipped: ${skip}` });
+        continue;
+      }
+      let row = raw;
+      if (row.pace !== null) {
+        const blockers = p.keys.map((k) => {
+          const b = unscopedOut.get(keyId(k, p.account));
+          return b && b.id !== p.id ? b : undefined;
+        });
+        if (blockers.length > 0 && blockers.every((b): b is PoolRow => b !== undefined)) {
+          const blocker = blockers[0] as PoolRow;
+          row = {
+            ...row,
+            pace: null,
+            status: `out: bounded by ${blocker.id} (${blocker.status.slice(5)})`,
+          };
+        }
+      }
+      pools.push(row);
+      usable.push({ pool: p, pace: row.pace });
     }
   }
 
