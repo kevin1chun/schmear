@@ -811,6 +811,46 @@ describe("createServer", () => {
     });
   });
 
+  it("snapshot keeps weekly projectedUnused when a pool is out only on its 5h window", async () => {
+    const shortReset = Date.now() + 2 * 3_600_000;
+    const weekReset = Date.now() + 72 * 3_600_000;
+    await withConfig(claudeConfig, async () => {
+      const adapters = {
+        claude: makeFakeAdapter(
+          () => ({ reply: "ok" }),
+          "claude",
+          async () => ({
+            agent: "claude",
+            fetchedAt: 0,
+            warnings: [],
+            pools: [
+              {
+                id: "claude",
+                agent: "claude",
+                keys: ["claude"],
+                windows: [window(99, shortReset, "short", 5), window(40, weekReset, "period", 168)],
+              },
+              {
+                id: "claude-fable",
+                agent: "claude",
+                keys: ["claude"],
+                models: ["fable"],
+                windows: [window(12, weekReset, "period", 168)],
+              },
+            ],
+          }),
+        ),
+      };
+      const s = await snapshot(adapters, null, 0);
+      const parent = s.readings[0]?.pools.find((p) => p.id === "claude@default");
+      const fable = s.readings[0]?.pools.find((p) => p.id === "claude-fable@default");
+      assert.equal(parent?.status, "out: short window 1% left, threshold 2%");
+      assert.equal(fable?.status, "out: bounded by claude@default (short window 1% left, threshold 2%)");
+      assert.ok((parent?.windows[1]?.projectedUnused ?? 0) > 0);
+      assert.ok((fable?.windows[0]?.projectedUnused ?? 0) > 0);
+    });
+  });
+
   it("snapshot adds a block per account with @account pool ids, read with the account's home", async () => {
     const config = {
       version: 1,

@@ -303,6 +303,7 @@ describe("route: candidates", () => {
       agent: "claude",
       pace: null,
       status: "out: bounded by claude@default (period window 1% left, threshold 2%)",
+      periodOut: true,
     });
   });
 
