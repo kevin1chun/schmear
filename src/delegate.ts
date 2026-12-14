@@ -21,7 +21,7 @@ import {
   writeOffered,
 } from "./state.ts";
 import { appendTask, otherRunningLanes, type TaskLine } from "./tasks.ts";
-import { candidates, DEFAULT_TIERS, parseTiers, pinned } from "./tiers.ts";
+import { agySiblingKey, candidates, DEFAULT_TIERS, parseTiers, pinned } from "./tiers.ts";
 import {
   AGENT_IDS,
   type AgentAdapter,
@@ -747,11 +747,15 @@ export async function delegate(
         }
 
         if (run.offered) {
-          offered[currentKey] = run.offered;
-          try {
-            await writeOffered(currentKey, run.offered);
-          } catch (err) {
-            notes.push(`${currentKey} offered list write failed: ${errorMessage(err)}`);
+          const sibling = agySiblingKey(current.key);
+          const keysToWrite = sibling ? [currentKey, keyId(sibling, current.account)] : [currentKey];
+          for (const kid of keysToWrite) {
+            offered[kid] = run.offered;
+            try {
+              await writeOffered(kid, run.offered);
+            } catch (err) {
+              notes.push(`${kid} offered list write failed: ${errorMessage(err)}`);
+            }
           }
         }
 

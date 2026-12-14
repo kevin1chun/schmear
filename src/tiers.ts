@@ -118,11 +118,16 @@ export function candidates(tier: number, tiers: TierList, offered: Offered, acco
 const agyKeyOf = (model: string): LaneKey =>
   model.startsWith("claude-") || model.startsWith("gpt-") ? "agy-3p" : "agy-gemini";
 
+/** The sibling Antigravity subscription key sharing the same account's offered model catalog, or null. */
+export const agySiblingKey = (key: LaneKey): LaneKey | null =>
+  key === "agy-3p" ? "agy-gemini" : key === "agy-gemini" ? "agy-3p" : null;
+
 /**
  * A task pinned to `model@effort` (§6): one lane per key of `keys`, in `LANE_KEYS` order, whose key lists the model
  * in some tier or is the model's own key (`agyKeyOf` for agy's subscription keys; every other subscription key is its
  * agent's only one; a credit key owns no model, so only a tier entry opens its pool); a known offered list without
- * the model drops the key. Each lane carries the task's `tier`.
+ * the model drops the key. For `agy-3p` / `agy-gemini`, a missing offered list falls back to the sibling agy
+ * subscription key on the same account. Each lane carries the task's `tier`.
  */
 export function pinned(
   tier: number,
@@ -135,9 +140,7 @@ export function pinned(
 ): Lane[] {
   return LANE_KEYS.filter((key) => keys.includes(key)).flatMap((key) => {
     const kid = keyId(key, account);
-    // Both agy subscription keys share one account's offered model list, so if one key's cache expired
-    // (or was never populated because it is absent from tiers), fall back to its sibling agy key.
-    const sibling = key === "agy-3p" ? "agy-gemini" : key === "agy-gemini" ? "agy-3p" : null;
+    const sibling = agySiblingKey(key);
     const known = offered[kid] ?? (sibling ? offered[keyId(sibling, account)] : undefined);
     const entry = tiers.flat().some((e) => e.key === key && e.model === model);
     const own = !isCreditKey(key) && (agentOf(key) !== "agy" || agyKeyOf(model) === key);

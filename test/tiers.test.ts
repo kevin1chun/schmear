@@ -313,6 +313,13 @@ describe("pinned", () => {
       ),
       ["agy-gemini@default:gemini-4-neon"],
     );
+    // Credit keys never inherit a subscription key's offered list via sibling fallback.
+    assert.deepEqual(
+      pinned(3, "gemini-4-neon", "medium", list, { "agy-gemini@default": all }, "default", [
+        "gemini-credits",
+      ]),
+      [],
+    );
   });
 
   it("takes a credit key only through a tier entry of its own key, whatever its offered list says", () => {

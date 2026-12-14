@@ -415,6 +415,60 @@ describe("delegate execution", () => {
     });
   });
 
+  it("mirrors an agy run's offered models to its sibling agy subscription key", async () => {
+    await withTempDir(async (dir) => {
+      const agyModels: NonNullable<FakeAgentScript["configOptions"]> = [
+        {
+          id: "model",
+          name: "model",
+          category: "model",
+          type: "select",
+          currentValue: "gemini-4-hydrogen",
+          options: [
+            { value: "gemini-4-hydrogen", name: "Hydrogen" },
+            { value: "claude-opus-5-5", name: "Opus 5.5" },
+          ],
+        },
+        {
+          id: "thought_level",
+          name: "thought_level",
+          category: "thought_level",
+          type: "select",
+          currentValue: "medium",
+          options: [{ value: "medium", name: "Medium" }],
+        },
+      ];
+      writeConfig({ "agy@default": consented("agy") }, { tiers: [["agy-gemini:gemini-4-hydrogen@medium"]] });
+      const adapter = makeFakeAdapter({
+        id: "agy",
+        usage: () => ({
+          agent: "agy",
+          fetchedAt: Date.now(),
+          pools: [
+            {
+              id: "agy-gemini",
+              agent: "agy",
+              keys: ["agy-gemini"],
+              windows: [{ kind: "period", remaining: 0.5, resetsAt: null, periodHours: 168 }],
+            },
+          ],
+          warnings: [],
+        }),
+        scriptForTask: () => ({ reply: "ok", configOptions: agyModels }),
+      });
+      const [result] = await delegate({ tasks: [task(dir, "hi", { tier: 1, agents: ["agy"] })] }, noAbort(), {
+        agy: adapter,
+      });
+      assert.equal(result?.status, "done", result?.error);
+      for (const kid of ["agy-gemini@default", "agy-3p@default"]) {
+        const saved = JSON.parse(readFileSync(join(stateDir(), "offered", `${kid}.json`), "utf8")) as {
+          models: string[];
+        };
+        assert.deepEqual(saved.models, ["gemini-4-hydrogen", "claude-opus-5-5"]);
+      }
+    });
+  });
+
   it("runs tasks concurrently and preserves result order", async () => {
     await withTempDir(async (dir) => {
       const adapter = makeFakeAdapter({
