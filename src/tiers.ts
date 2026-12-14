@@ -135,7 +135,10 @@ export function pinned(
 ): Lane[] {
   return LANE_KEYS.filter((key) => keys.includes(key)).flatMap((key) => {
     const kid = keyId(key, account);
-    const known = offered[kid];
+    // Both agy subscription keys share one account's offered model list, so if one key's cache expired
+    // (or was never populated because it is absent from tiers), fall back to its sibling agy key.
+    const sibling = key === "agy-3p" ? "agy-gemini" : key === "agy-gemini" ? "agy-3p" : null;
+    const known = offered[kid] ?? (sibling ? offered[keyId(sibling, account)] : undefined);
     const entry = tiers.flat().some((e) => e.key === key && e.model === model);
     const own = !isCreditKey(key) && (agentOf(key) !== "agy" || agyKeyOf(model) === key);
     const listed = known ? known.includes(model) && (entry || own) : entry;

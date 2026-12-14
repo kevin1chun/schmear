@@ -299,6 +299,22 @@ describe("pinned", () => {
     assert.deepEqual(keyOf("claude-opus-5-5"), ["agy-3p"]);
   });
 
+  it("falls back to the sibling agy subscription key's offered list when one agy key has no cache", () => {
+    const all = ["gemini-4-neon", "claude-opus-5-5"];
+    assert.deepEqual(
+      pinned(3, "claude-opus-5-5", "medium", list, { "agy-gemini@default": all }, "default", agyKeys).map(
+        (l) => l.id,
+      ),
+      ["agy-3p@default:claude-opus-5-5"],
+    );
+    assert.deepEqual(
+      pinned(3, "gemini-4-neon", "medium", list, { "agy-3p@default": all }, "default", agyKeys).map(
+        (l) => l.id,
+      ),
+      ["agy-gemini@default:gemini-4-neon"],
+    );
+  });
+
   it("takes a credit key only through a tier entry of its own key, whatever its offered list says", () => {
     const custom = parseTiers([["claude:opus@medium"]]);
     const credit = (model: string, tiers: typeof custom, offered: Record<string, string[]>) =>
