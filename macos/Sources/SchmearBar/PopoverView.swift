@@ -352,10 +352,11 @@ private struct PoolView: View {
                 if let status = pool.status { StatusLabel(status: status) }
             }
             .lineLimit(1)
+            let isOut = pool.status?.hasPrefix("out: ") == true
             if let credit = Format.creditLine(pool) {
                 HStack(spacing: 8) {
                     if let first = pool.windows.first {
-                        RemainingBar(remaining: first.remaining)
+                        RemainingBar(remaining: first.remaining, isOut: isOut)
                     }
                     Text(credit).font(.caption).monospacedDigit()
                 }
@@ -366,7 +367,7 @@ private struct PoolView: View {
             } else {
                 ForEach(Array(pool.windows.enumerated()), id: \.offset) { _, window in
                     HStack(spacing: 8) {
-                        RemainingBar(remaining: window.remaining)
+                        RemainingBar(remaining: window.remaining, isOut: isOut)
                         Text(Format.windowLine(window, now: now)).font(.caption).monospacedDigit()
                     }
                 }
@@ -398,8 +399,10 @@ private struct StatusLabel: View {
 
 private struct RemainingBar: View {
     let remaining: Double
+    var isOut = false
 
     private var fillColor: Color {
+        if isOut { return .red }
         if remaining >= 0.5 { return .green }
         if remaining >= 0.2 { return .orange }
         return .red

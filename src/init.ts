@@ -38,6 +38,7 @@ import {
   storeKey,
   storeName,
 } from "./keystore.ts";
+import { isOutStatus } from "./router.ts";
 import { configPath, dataDir, dropUsage, readConfig, stateDir, USAGE_SHOW_MS, writeAtomic } from "./state.ts";
 import {
   type AgentAdapter,
@@ -735,7 +736,7 @@ export async function quotaRows(
   emails: ReadonlyMap<string, string> = new Map(),
   onProgress?: (status: string) => void,
 ): Promise<QuotaRows> {
-  const { config, reads, readings, credits, read } = await loadRouting(adapters);
+  const { config, reads, readings, credits, read, routeTasks } = await loadRouting(adapters);
   let done = 0;
   await Promise.all(
     reads.map(async (id) => {
@@ -743,9 +744,18 @@ export async function quotaRows(
       onProgress?.(`Reading quotas (${++done}/${reads.length}) · ${id}`);
     }),
   );
+  const outPools = new Set(
+    routeTasks(null, new Set(), [], [])
+      .pools.filter((p) => isOutStatus(p.status))
+      .map((p) => p.id),
+  );
+  const markOut = (r: UsageReading) => ({
+    ...r,
+    pools: r.pools.map((p) => (outPools.has(p.id) ? { ...p, out: true as const } : p)),
+  });
   const agents: QuotaAgent[] = [];
   const unused: string[] = [];
-  const creditReadings = [...credits.values()];
+  const creditReadings = [...credits.values()].map(markOut);
 
   for (const agent of Object.keys(adapters) as AgentId[]) {
     const ids = Object.keys(config.agents).filter((id) => parseInstance(id)?.agent === agent);
@@ -761,7 +771,7 @@ export async function quotaRows(
       const creditsHint = planCreditsUsd !== undefined && owned.length === 0;
       const email = reading.email ?? emails.get(id);
       return {
-        ...quotaAccount(account, reading, owned),
+        ...quotaAccount(account, markOut(reading), owned),
         ...(email !== undefined ? { email } : {}),
         ...(plan !== undefined ? { plan: planName(plan) } : {}),
         ...(planCreditsUsd !== undefined ? { planCreditsUsd } : {}),

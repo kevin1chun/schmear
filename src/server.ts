@@ -4,7 +4,7 @@ import { z } from "zod";
 import { isExpiredMessage } from "./console.ts";
 import { delegate, loadRouting, MAX_DESCRIPTION_CHARS, truncateReply } from "./delegate.ts";
 import { type HostStatus, hostStatus, hostWarnings } from "./hosts.ts";
-import type { PoolRow } from "./router.ts";
+import { isOutStatus, type PoolRow } from "./router.ts";
 import { DEFAULT_MAX_TASKS, readConfig, USAGE_SHOW_MS } from "./state.ts";
 import { readTasks, type TaskRow } from "./tasks.ts";
 import { DEFAULT_TIERS, parseTiers } from "./tiers.ts";
@@ -231,14 +231,14 @@ function snapshotReading(
     warnings: reading.warnings,
     pools: reading.pools.map((pool) => {
       const row = rows.get(pool.id);
-      const boundedOut = row?.status.startsWith("out: bounded by ") === true;
+      const isOut = isOutStatus(row?.status);
       return {
         id: pool.id,
         ...(pool.models ? { models: pool.models } : {}),
         ...(pool.name !== undefined ? { name: pool.name } : {}),
         windows: pool.windows.map((w) => ({
           ...w,
-          projectedUnused: boundedOut ? null : projectedUnused(w, at),
+          projectedUnused: isOut ? null : projectedUnused(w, at),
         })),
         ...(pool.usd ? { usd: pool.usd } : {}),
         ...(row ? { pace: row.pace, status: row.status } : {}),

@@ -12,6 +12,7 @@ import {
 
 export const FLOOR = 0.02;
 export const DEFAULT_MAX_PER_POOL = 10;
+const OUT_PREFIX = "out: ";
 const RESERVE = 0.05;
 const WAIVER_H = 2;
 const TIE = 0.05;
@@ -23,6 +24,9 @@ export interface PoolRow {
   pace: number | null;
   status: "ok" | `out: ${string}` | `skipped: ${string}`;
 }
+
+export const isOutStatus = (status: PoolRow["status"] | undefined): boolean =>
+  status?.startsWith(OUT_PREFIX) === true;
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
@@ -132,7 +136,7 @@ export function route(input: {
     // sharing its key on the same account: if the unscoped pool is out, those pools cannot report `ok`.
     const unscopedOut = new Map<string, PoolRow>();
     for (const { pool: p, row } of readingRows) {
-      if (p.models || row.pace !== null || !row.status.startsWith("out: ")) continue;
+      if (p.models || row.pace !== null || !isOutStatus(row.status)) continue;
       for (const k of p.keys) {
         const kid = keyId(k, p.account);
         // Prefer the primary key pool (e.g. `claude@default`) as the named blocker when multiple are out.
@@ -150,12 +154,12 @@ export function route(input: {
           const b = unscopedOut.get(keyId(k, p.account));
           return b && b.id !== p.id ? b : undefined;
         });
-        if (blockers.length > 0 && blockers.every((b): b is PoolRow => b !== undefined)) {
-          const blocker = blockers[0] as PoolRow;
+        if (blockers.every((b): b is PoolRow => b !== undefined) && blockers[0]) {
+          const blocker = blockers[0];
           row = {
             ...row,
             pace: null,
-            status: `out: bounded by ${blocker.id} (${blocker.status.slice(5)})`,
+            status: `${OUT_PREFIX}bounded by ${blocker.id} (${blocker.status.slice(OUT_PREFIX.length)})`,
           };
         }
       }

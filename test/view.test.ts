@@ -459,6 +459,7 @@ describe("renderQuotas", () => {
                     label: "Fable",
                     windows: [period(0.88, thu14)],
                     route: "pace — · out: bounded by claude@default (period window 0% left, threshold 2%)",
+                    out: true,
                   },
                 ],
               },

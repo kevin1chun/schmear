@@ -1,4 +1,5 @@
 import { HOSTS } from "./hosts.ts";
+import { isOutStatus } from "./router.ts";
 import type { Snapshot } from "./server.ts";
 import type { TaskRow } from "./tasks.ts";
 import {
@@ -54,6 +55,8 @@ export interface QuotaPool {
   usd?: Pool["usd"];
   /** Routing verdict printed dim at the row's end, e.g. `pace 0.72 · ok`. */
   route?: string;
+  /** True when the router considers this pool out (including bounded-out scoped pools). */
+  out?: boolean;
 }
 
 export interface QuotaAccount {
@@ -87,7 +90,14 @@ export interface QuotaReading {
   error?: string;
   email?: string;
   warnings: string[];
-  pools: Array<{ id: string; windows: Window[]; name?: string; usd?: Pool["usd"]; route?: string }>;
+  pools: Array<{
+    id: string;
+    windows: Window[];
+    name?: string;
+    usd?: Pool["usd"];
+    route?: string;
+    out?: boolean;
+  }>;
 }
 
 /** An account's pools and warnings, with `credits` (the credit pool readings it owns) nested under it. */
@@ -99,6 +109,7 @@ export function quotaAccount(account: string, reading: QuotaReading, credits: Qu
     ...(p.name !== undefined ? { name: p.name } : {}),
     ...(p.usd !== undefined ? { usd: p.usd } : {}),
     ...(p.route !== undefined ? { route: p.route } : {}),
+    ...(p.out ? { out: true } : {}),
   });
   const pools = reading.pools.map((p) => pool(p));
   const warnings = [...reading.warnings];
@@ -333,8 +344,7 @@ export function renderQuotas(rows: QuotaRows, opts: { color: boolean; width: num
         if (pool.windows.length === 0) continue;
         const binding = pool.windows.reduce((low, w) => (w.remaining < low.remaining ? w : low));
         const pct = Math.round(binding.remaining * 100);
-        const isOut = pool.route?.includes("· out:") === true;
-        const tone = isOut ? "red" : pct >= 50 ? "green" : pct >= 20 ? "yellow" : "red";
+        const tone = pool.out ? "red" : pct >= 50 ? "green" : pct >= 20 ? "yellow" : "red";
         const pctStr = paint(color, tone, `${pct}%`.padStart(4));
         const label = paint(color, "dim", pool.label.padEnd(labelWidth));
 
@@ -394,6 +404,7 @@ function snapshotQuotas(s: Snapshot): QuotaRows {
       ...(p.status !== undefined
         ? { route: `pace ${typeof p.pace === "number" ? p.pace.toFixed(2) : "—"} · ${p.status}` }
         : {}),
+      ...(isOutStatus(p.status) ? { out: true } : {}),
     })),
   });
   // Credit pool readings are the only ones whose id is not an agent instance.
