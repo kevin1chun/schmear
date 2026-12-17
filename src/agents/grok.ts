@@ -52,8 +52,7 @@ interface GrokProtoPeriod {
 }
 /** grok.com answer: a wire percent, or a validated implicit zero (`implicitZero`). */
 type GrokProto =
-  | { error: string }
-  | { usedPercent: number; implicitZero: boolean; period: GrokProtoPeriod | null };
+  { error: string } | { usedPercent: number; implicitZero: boolean; period: GrokProtoPeriod | null };
 
 type GrokSource = "acp" | "grok.com" | "cli-proxy";
 
