@@ -1,0 +1,35 @@
+name: linux
+# Runs only when the app's sources, or the fixtures its tests read, change: nothing outside them reaches its build. A release (release.yml) runs it whatever changed.
+on:
+  push:
+    branches: [main]
+    paths: ["linux/**", "macos/Tests/SchmearKitTests/Fixtures/**", .github/workflows/linux.yml]
+  pull_request:
+    paths: ["linux/**", "macos/Tests/SchmearKitTests/Fixtures/**", .github/workflows/linux.yml]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  tray:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev libgl-dev
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: ./check-floor.sh build/schmear-tray

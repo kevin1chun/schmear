@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are 0.x until 1.0, and a minor version may break. Breaking means a change to the `delegate` or `usage` tool schemas, config `version: 1` and its keys, the lane keys in tier entries, or the CLI commands and flags.
 
+## [0.9.3] - 2026-12-16
+
+### Fixed
+
+- A model-scoped Claude pool (such as `claude-fable`) is now `out` whenever the account's all-models pool is out, since routing never uses it then: `usage`, `init` and the menu bar app no longer show it as ok, with a green bar and projected unused quota.
+
 ## [0.9.2] - 2026-12-13
 
 ### Fixed

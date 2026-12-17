@@ -1,0 +1,30 @@
+name: macos
+# Runs only when the app's sources, or the fixtures its tests read, change: nothing outside them reaches its build. A release (release.yml) runs it whatever changed.
+on:
+  push:
+    branches: [main]
+    paths: ["macos/**", .github/workflows/macos.yml]
+  pull_request:
+    paths: ["macos/**", .github/workflows/macos.yml]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  app:
+    strategy:
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift build && swift test
