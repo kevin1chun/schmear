@@ -4,7 +4,21 @@ on:
     tags: ["v*"]
 permissions: {}
 jobs:
+  # The whole suite on the tagged commit, whatever its pull requests touched, before anything is published.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+  macos:
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+  linux:
+    uses: ./.github/workflows/linux.yml
+    permissions:
+      contents: read
   publish:
+    needs: [ci, macos, linux]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -23,7 +37,7 @@ jobs:
           node-version: 24.x
           registry-url: https://registry.npmjs.org
       - run: npm i -g npm@11.21.3
-      - run: npm ci && npm run check
+      - run: npm ci
       - name: Install the ACP adapters with this Node's npm
         run: node --input-type=module -e 'const m = await import("./src/agents/shared.ts"); console.log(await m.adapterBin("@agentclientprotocol/claude-agent-acp", "claude-agent-acp"))'
         env:
@@ -69,9 +83,6 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev libgl-dev
       - run: cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build linux/build
-      - run: ctest --test-dir linux/build --output-on-failure
-        env:
-          QT_QPA_PLATFORM: offscreen
       - name: Package
         run: |
           cmake --install linux/build --prefix "$PKG" --strip

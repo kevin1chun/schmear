@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request: {}
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -12,7 +13,7 @@ jobs:
   check:
     strategy:
       matrix:
-        # A pull request runs Linux alone; main also runs macOS, at the Node floor and the newest.
+        # A pull request runs Linux alone; main and a release (release.yml) also run macOS, at the Node floor and the newest.
         os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
         node: [22.18.0, 22.x, 24.x, 26.x]
         exclude:
