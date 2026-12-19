@@ -2400,6 +2400,50 @@ describe("init", () => {
     }
   });
 
+  it("preserves an executable custom wrapper path on init, refreshes relocated standard CLIs, and falls back when gone", async () => {
+    const saved = readFileSync(configJson, "utf8");
+    const wrapper = join(bin, "agy-file-token");
+    const defaultWrapper = join(bin, "agy-custom-default");
+    const oldBinDir = join(root, "old-bin");
+    const oldAgy = join(oldBinDir, "agy");
+    const agy2Home = join(root, "agy-2");
+    const agySrc = readFileSync(join(bin, "agy"), "utf8");
+    mkdirSync(oldBinDir, { recursive: true });
+    writeFileSync(wrapper, agySrc);
+    chmodSync(wrapper, 0o755);
+    writeFileSync(defaultWrapper, agySrc);
+    chmodSync(defaultWrapper, 0o755);
+    writeFileSync(oldAgy, agySrc);
+    chmodSync(oldAgy, 0o755);
+    const config = json(configJson);
+    config.agents["agy@agy2"] = { consent: true, path: wrapper, home: agy2Home };
+    writeFileSync(configJson, JSON.stringify(config));
+    try {
+      await runInit(true);
+      assert.equal(json(configJson).agents["agy@agy2"]?.path, wrapper);
+      assert.equal(json(configJson).agents["agy@default"]?.path, join(bin, "agy"));
+
+      // A deleted wrapper falls back to the PATH binary.
+      rmSync(wrapper);
+      await runInit(true);
+      assert.equal(json(configJson).agents["agy@agy2"]?.path, join(bin, "agy"));
+
+      // A custom wrapper on @default stays, while a relocated same-basename binary on @agy2 refreshes to PATH (not @default's wrapper).
+      const next = json(configJson);
+      next.agents["agy@default"].path = defaultWrapper;
+      next.agents["agy@agy2"].path = oldAgy;
+      writeFileSync(configJson, JSON.stringify(next));
+      await runInit(true);
+      assert.equal(json(configJson).agents["agy@default"]?.path, defaultWrapper);
+      assert.equal(json(configJson).agents["agy@agy2"]?.path, join(bin, "agy"));
+    } finally {
+      rmSync(wrapper, { force: true });
+      rmSync(defaultWrapper, { force: true });
+      rmSync(oldBinDir, { recursive: true, force: true });
+      writeFileSync(configJson, saved);
+    }
+  });
+
   const serverToml = (command: string, argsLines: string, rest: string) =>
     `[mcp_servers.schmear]\n# managed by schmear\ncommand = ${JSON.stringify(command)}\n${argsLines}\nenabled = false   # paused\nstartup_timeout_sec = 30\n${rest}`;
   const cliArgs = `args = [ ${JSON.stringify(cliPath)}, "serve" ]`;
@@ -2741,7 +2785,9 @@ describe("init", () => {
         } as AgentAdapter,
       } as Record<AgentId, AgentAdapter>;
       await keepConfig(async () => {
-        const { asked, out } = await menuInit(["agy", "continue", "skip", "done"], agyWith);
+        const { asked, out, ran } = await menuInit(["agy", "continue", "skip", "done"], agyWith);
+        assert.equal(ran.length, 1);
+        assert.equal(ran[0]?.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
         assert.ok(asked.includes("Which Google AI plan does agy@work have?"), asked.join("\n"));
         assert.match(out, /No plan; no pool written for agy@work\./);
         assert.ok(stored().includes("agy@work"));

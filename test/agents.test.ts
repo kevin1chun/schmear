@@ -13,7 +13,7 @@ import { adapters } from "../src/agents/index.ts";
 import { opencodeAdapter } from "../src/agents/opencode.ts";
 import { adaptersDir, window } from "../src/agents/shared.ts";
 import { route } from "../src/router.ts";
-import { type Config, DEFAULT_LOGIN_ONLY, type Lane, type UsageReading } from "../src/types.ts";
+import { type Config, DEFAULT_LOGIN_ONLY, homeEnv, type Lane, type UsageReading } from "../src/types.ts";
 import { writeFakeAdapters } from "./fake-agent.ts";
 import type { FakeAppServerScript } from "./fake-app-server.ts";
 
@@ -900,6 +900,25 @@ describe("agyAdapter", () => {
     });
   });
 
+  it("forces file-backed OAuth storage only when a HOME overlay is present", async () => {
+    const prev = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+    delete process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+    try {
+      const def = await agyAdapter.launch(AGY_LANE, CWD, "/usr/local/bin/agy");
+      assert.equal(def.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined);
+
+      const overlay = homeEnv(agyAdapter.home as NonNullable<typeof agyAdapter.home>, "/tmp/agy-2");
+      assert.deepEqual(overlay, { HOME: "/tmp/agy-2", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" });
+
+      const secondary = await agyAdapter.launch(AGY_LANE, CWD, "/usr/local/bin/agy", { HOME: "/tmp/agy-2" });
+      assert.equal(secondary.env.HOME, "/tmp/agy-2");
+      assert.equal(secondary.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+    } finally {
+      if (prev === undefined) delete process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+      else process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = prev;
+    }
+  });
+
   it("launches a gemini-credits lane with its credit home and never sets the key itself", async () => {
     const lane = {
       ...AGY_LANE,
@@ -1053,7 +1072,11 @@ describe("adapter account overlay", () => {
     assert.deepEqual(claudeAdapter.home, { env: "CLAUDE_CONFIG_DIR", login: ["auth", "login"] });
     assert.deepEqual(codexAdapter.home, { env: "CODEX_HOME", login: ["login"] });
     assert.deepEqual(grokAdapter.home, { env: "GROK_HOME", login: ["login"] });
-    assert.deepEqual(agyAdapter.home, { env: "HOME", login: [] });
+    assert.deepEqual(agyAdapter.home, {
+      env: "HOME",
+      login: [],
+      extraEnv: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+    });
     assert.equal(opencodeAdapter.home, undefined);
     for (const a of Object.values(adapters))
       assert.equal(a.home === undefined, DEFAULT_LOGIN_ONLY.has(a.id), a.id);

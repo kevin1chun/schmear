@@ -561,6 +561,14 @@ export async function readAgy(
   return { ...cli, error: `${cli.error} (app: ${"fallthrough" in app ? app.fallthrough : app.error})` };
 }
 
+/** Merges an account overlay with agy defaults; forces file-backed OAuth when `HOME` is overlaid so macOS Keychain is not shared with `@default`. */
+const agyEnv = (overlay?: Record<string, string>): Record<string, string> =>
+  workerEnv({
+    ...(overlay?.HOME ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } : {}),
+    ...overlay,
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  });
+
 /** Never throws; `timeoutMs` exists so the timeout path is testable. */
 export async function readAgyUsage(
   bin: string,
@@ -568,7 +576,7 @@ export async function readAgyUsage(
   overlay?: Record<string, string>,
 ): Promise<AgentReading> {
   const fail = (error: string): AgentReading => unreadable("agy", error);
-  const env = workerEnv({ ...overlay, AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
+  const env = agyEnv(overlay);
 
   const versionRun = await runAgyCommand(bin, ["--version"], {
     env,
@@ -639,7 +647,7 @@ export const agyCreditUnspent = (f: WorkerFailure): boolean =>
 
 export const agyAdapter: AgentAdapter = {
   id: "agy",
-  home: { env: "HOME", login: [] },
+  home: { env: "HOME", login: [], extraEnv: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } },
 
   isClient(clientName: string): boolean {
     return clientName === "antigravity-client";
@@ -647,7 +655,7 @@ export const agyAdapter: AgentAdapter = {
 
   async find(bin: string, env?: Record<string, string>): Promise<{ version: string } | { error: string }> {
     try {
-      return { version: await versionLine(bin, workerEnv({ ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" })) };
+      return { version: await versionLine(bin, agyEnv(env)) };
     } catch (err) {
       return { error: errorMessage(err) };
     }
@@ -668,7 +676,7 @@ export const agyAdapter: AgentAdapter = {
     return {
       command: bin,
       args,
-      env: workerEnv({ ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+      env: agyEnv(env),
       config: { model: lane.model, effort: lane.effort },
       failReply: AGY_FAIL_REPLY,
     };
