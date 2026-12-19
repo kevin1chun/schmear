@@ -135,11 +135,11 @@ describe("parseAgyUsage", () => {
 });
 
 describe("readAgyUsage", () => {
-  async function run(env: Record<string, string>, timeoutMs?: number) {
+  async function run(env: Record<string, string>, timeoutMs?: number, overlay?: Record<string, string>) {
     const prev = { ...process.env };
     Object.assign(process.env, env);
     try {
-      return await readAgyUsage(FAKE_AGY, timeoutMs);
+      return await readAgyUsage(FAKE_AGY, timeoutMs, overlay);
     } finally {
       for (const k of Object.keys(env)) {
         if (prev[k] === undefined) delete process.env[k];
@@ -157,6 +157,43 @@ describe("readAgyUsage", () => {
     const r = await run({ FAKE_AGY_OUT: fixturePath("agy-usage.json") });
     assert.equal(r.error, undefined);
     assert.equal(r.pools.length, 2);
+  });
+
+  it("forces file-backed OAuth storage only when a HOME overlay is passed", async () => {
+    await withTempDir(async (dir) => {
+      const prevForce = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+      delete process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+      try {
+        const inspectDefault = join(dir, "inspect-default.json");
+        const rDefault = await run({
+          FAKE_AGY_INSPECT: inspectDefault,
+          FAKE_AGY_OUT: fixturePath("agy-usage.json"),
+        });
+        assert.equal(rDefault.error, undefined);
+        const defaultInfo = JSON.parse(readFileSync(inspectDefault, "utf8")) as {
+          forceFileTokenStorage: string;
+        };
+        assert.equal(defaultInfo.forceFileTokenStorage, "");
+
+        const inspectOverlay = join(dir, "inspect-overlay.json");
+        const rOverlay = await run(
+          {
+            FAKE_AGY_INSPECT: inspectOverlay,
+            FAKE_AGY_OUT: fixturePath("agy-usage.json"),
+          },
+          undefined,
+          { HOME: join(dir, "agy2-home") },
+        );
+        assert.equal(rOverlay.error, undefined);
+        const overlayInfo = JSON.parse(readFileSync(inspectOverlay, "utf8")) as {
+          forceFileTokenStorage: string;
+        };
+        assert.equal(overlayInfo.forceFileTokenStorage, "1");
+      } finally {
+        if (prevForce === undefined) delete process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+        else process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = prevForce;
+      }
+    });
   });
 
   it("accepts agy 1.1.11 and rejects versions below 1.1.11 without calling /usage", async () => {

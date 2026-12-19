@@ -1757,7 +1757,7 @@ describe("gemini-credits spend path", () => {
       lane: `${id}:${MODEL}`,
       args: ["acp", "--gemini-dir", home],
       bin: fakeBin("agy-work"),
-      env: { HOME: "/fake/home/agy-work" },
+      env: { HOME: "/fake/home/agy-work", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
     });
   });
 
