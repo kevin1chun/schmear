@@ -92,6 +92,7 @@ export interface UsageReading {
   warnings: string[];
   source?: string; // the step that produced the reading, when an agent has several
   email?: string; // the login's account email, when the adapter knows it
+  plan?: string; // the login's plan in its provider's words
   login?: string; // a credit pool's: the instance it runs under (`creditLogin`)
   owner?: string; // a credit pool's: that instance when its login email is the pool's owner email
 }
