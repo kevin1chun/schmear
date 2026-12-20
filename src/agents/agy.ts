@@ -677,7 +677,7 @@ export async function readAgyPlan(
       await new Promise((resolve) => setTimeout(resolve, AGY_PLAN_POLL_MS));
     }
   } finally {
-    if (plan !== undefined && !gone) {
+    if (!gone) {
       // stdin EOF lets agy exit 0 and remove its discovery file; the kill covers a child that does not.
       child.stdin?.end();
       let grace: NodeJS.Timeout | undefined;

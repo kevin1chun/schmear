@@ -460,9 +460,9 @@ const SUBSCRIPTIONS: Record<string, string> = {
 export function claudePlan(status: unknown): string | undefined {
   if (!isRecord(status)) return undefined;
   const { planTier, subscriptionType } = status;
-  if (typeof planTier === "string" && planTier in PLAN_TIERS) return PLAN_TIERS[planTier];
+  if (typeof planTier === "string" && Object.hasOwn(PLAN_TIERS, planTier)) return PLAN_TIERS[planTier];
   if (typeof subscriptionType !== "string" || subscriptionType === "") return undefined;
-  return SUBSCRIPTIONS[subscriptionType] ?? subscriptionType;
+  return Object.hasOwn(SUBSCRIPTIONS, subscriptionType) ? SUBSCRIPTIONS[subscriptionType] : subscriptionType;
 }
 
 async function readClaudePlan(bin: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {

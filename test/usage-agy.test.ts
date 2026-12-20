@@ -431,6 +431,12 @@ describe("agy plan", () => {
         assert.ok(Date.now() - started < 5_000);
         const pid = Number(readFileSync(join(home, "pid"), "utf8"));
         await waitFor(() => !alive(pid));
+        const daemonDir = join(home, ".gemini", "antigravity-cli", "daemon");
+        assert.deepEqual(
+          existsSync(daemonDir) ? readdirSync(daemonDir) : [],
+          [],
+          "no discovery file left behind",
+        );
       });
     }
   });

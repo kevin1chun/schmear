@@ -117,7 +117,7 @@ export async function readCursorUsage(
       return unreadable("cursor", "cursor-agent is not signed in (run `cursor-agent login`)", [], fetchedAt);
     }
     const warnings: string[] = [];
-    if (status.teamId !== undefined && status.email) {
+    if (status.teamId !== undefined) {
       const token = await readToken();
       if (!token) {
         warnings.push("cursor team spend unread: no `cursor-access-token` Keychain item (or not macOS)");

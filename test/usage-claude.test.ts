@@ -840,6 +840,7 @@ describe("readClaudeOAuth and readClaude", () => {
 
   it("claudePlan maps tiers and subscriptions to display names", () => {
     assert.equal(claudePlan({ planTier: "max_5x" }), "Max 5x");
+    assert.equal(claudePlan({ planTier: "constructor", subscriptionType: "toString" }), "toString");
     assert.equal(claudePlan({ planTier: "max_20x", subscriptionType: "max" }), "Max 20x");
     assert.equal(claudePlan({ planTier: "other", subscriptionType: "pro" }), "Pro");
     assert.equal(claudePlan({ subscriptionType: "edu" }), "edu");

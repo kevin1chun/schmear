@@ -458,6 +458,7 @@ function writeFakeGrok(
     initError?: boolean;
     tier?: string;
     billingError?: boolean;
+    billingSilent?: boolean;
   } = {},
 ): string {
   const binPath = join(dir, "grok");
@@ -490,6 +491,7 @@ if (args[0] === "--no-auto-update" && args[1] === "agent" && args[2] === "stdio"
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\\n");
       }
     } else if (msg.method === "_x.ai/billing") {
+      if (${JSON.stringify(Boolean(opts.billingSilent))}) return;
       if (${JSON.stringify(Boolean(opts.billingError))}) {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "billing down" } }) + "\\n");
       } else {
@@ -816,6 +818,8 @@ describe("grokAdapter", () => {
           plan: "SuperGrok",
         });
         writeFakeGrok(dir, { billingError: true });
+        assert.deepEqual(await grokAdapter.find(binPath), { version: "grok 1.0.77 (50ca579fa996) [stable]" });
+        writeFakeGrok(dir, { billingSilent: true });
         assert.deepEqual(await grokAdapter.find(binPath), { version: "grok 1.0.77 (50ca579fa996) [stable]" });
         writeFakeGrok(dir, { initError: true });
         const authError = await grokAdapter.find(binPath);

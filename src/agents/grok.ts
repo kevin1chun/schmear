@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type ClientContext, RequestError } from "@agentclientprotocol/sdk";
 import { withAcp, workerEnv } from "../acp.ts";
 import type { AgentAdapter, AgentReading, Lane, LaunchSpec, WorkerFailure } from "../types.ts";
@@ -448,6 +449,8 @@ export async function readGrokUsage(
   }
 }
 
+const PLAN_MARGIN_MS = 1_000;
+
 export const grokAdapter: AgentAdapter = {
   id: "grok",
   home: { env: "GROK_HOME", login: ["login"] },
@@ -460,13 +463,27 @@ export const grokAdapter: AgentAdapter = {
     bin: string,
     env?: Record<string, string>,
   ): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
+    const started = Date.now();
     try {
       const [version, plan, email] = await Promise.all([
         versionLine(bin, workerEnv(env)),
         withGrokAcp(
           bin,
           DETECT_TIMEOUT_MS,
-          (ctx) => ctx.request("_x.ai/billing", {}).then(grokPlan, () => undefined),
+          async (ctx) => {
+            // A slow billing reply only drops the plan: it must settle before the detect kill fails `find`.
+            const cutoff = new AbortController();
+            try {
+              return await Promise.race([
+                ctx.request("_x.ai/billing", {}).then(grokPlan, () => undefined),
+                sleep(Math.max(0, started + DETECT_TIMEOUT_MS - PLAN_MARGIN_MS - Date.now()), undefined, {
+                  signal: cutoff.signal,
+                }).catch(() => undefined),
+              ]);
+            } finally {
+              cutoff.abort();
+            }
+          },
           env,
         ),
         readGrokEmail(env),
