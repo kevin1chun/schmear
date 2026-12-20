@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -17,6 +18,7 @@ import {
   type WorkerFailure,
 } from "../types.ts";
 import {
+  DETECT_TIMEOUT_MS,
   errorMessage,
   execFileAsync,
   firstLine,
@@ -458,7 +460,8 @@ export async function readAgyApp(deps: AgyAppDeps, now: number): Promise<AgentRe
   return { fallthrough: scrub(lastReason ?? "Antigravity app server unreachable") };
 }
 
-function postLocalHttps(
+function postLocal(
+  tls: boolean,
   port: number,
   path: string,
   headers: Record<string, string>,
@@ -466,15 +469,15 @@ function postLocalHttps(
   timeoutMs: number,
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
-    const req = httpsRequest(
-      {
-        hostname: "127.0.0.1",
-        port,
-        path,
-        method: "POST",
-        headers: { ...headers, "Content-Length": String(Buffer.byteLength(body)) },
-        rejectUnauthorized: false,
-      },
+    const options = {
+      hostname: "127.0.0.1",
+      port,
+      path,
+      method: "POST",
+      headers: { ...headers, "Content-Length": String(Buffer.byteLength(body)) },
+    };
+    const req = (tls ? httpsRequest : httpRequest)(
+      tls ? { ...options, rejectUnauthorized: false } : options,
       (res) => {
         const chunks: Buffer[] = [];
         let totalBytes = 0;
@@ -528,7 +531,7 @@ export const agyAppDeps: AgyAppDeps = {
       throw err;
     }
   },
-  post: postLocalHttps,
+  post: (...args) => postLocal(true, ...args),
 };
 
 export const agyDeps: AgyDeps = {
@@ -564,15 +567,128 @@ export async function readAgy(
 const agyEnv = (overlay?: Record<string, string>): Record<string, string> =>
   workerEnv({ ...overlay, AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
 
-/** agy has no status command; every run logs the signed-in email to cli.log, so the last such line is the current login. */
-async function readAgyEmail(env: Record<string, string>): Promise<string | undefined> {
-  const log = join(env.HOME || homedir(), ".gemini", "antigravity-cli", "cli.log");
+/** `agy login --status` prints "Signed in as <email> (Google OAuth)."; anything else means no email. */
+async function readAgyEmail(bin: string, env: Record<string, string>): Promise<string | undefined> {
+  const run = await runAgyCommand(bin, ["login", "--status"], {
+    env,
+    timeoutMs: DETECT_TIMEOUT_MS,
+    label: "agy login --status",
+  });
+  return /Signed in as (\S+@\S+)/.exec(run.stdout ?? "")?.[1];
+}
+
+export const AGY_PLAN_TIMEOUT_MS = 20_000;
+const AGY_PLAN_POLL_MS = 500;
+const AGY_PLAN_EXIT_GRACE_MS = 2_000;
+const USER_STATUS_PATH = "/exa.language_server_pb.LanguageServerService/GetUserStatus";
+
+/** The `cli_<port>.json` discovery file our `agy acp` child (by pid) wrote, once it exists. */
+async function readDaemonInfo(
+  dir: string,
+  pid: number,
+): Promise<{ httpPort: number; csrfToken: string } | undefined> {
+  let names: string[];
   try {
-    const matches = [...(await readFile(log, "utf8")).matchAll(/applyAuthResult: email=([^\s,]+)/g)];
-    return matches.at(-1)?.[1];
+    names = await readdir(dir);
   } catch {
     return undefined;
   }
+  for (const name of names.filter((n) => /^cli_\d+\.json$/.test(n))) {
+    try {
+      const info: unknown = JSON.parse(await readFile(join(dir, name), "utf8"));
+      if (
+        isRecord(info) &&
+        info.pid === pid &&
+        typeof info.httpPort === "number" &&
+        typeof info.csrfToken === "string"
+      ) {
+        return { httpPort: info.httpPort, csrfToken: info.csrfToken };
+      }
+    } catch {
+      // being written, or another process's file
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The login's tier name ("Google AI Pro") from our own `agy acp` child's language server: never the shared daemon,
+ * which a user's TUI may be attached to. Never throws; the child is ended on every path.
+ */
+export async function readAgyPlan(
+  bin: string,
+  env: Record<string, string>,
+  timeoutMs = AGY_PLAN_TIMEOUT_MS,
+): Promise<string | undefined> {
+  const dir = join(env.HOME || homedir(), ".gemini", "antigravity-cli", "daemon");
+  const deadline = Date.now() + timeoutMs;
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = leadGroup(spawn(bin, ["acp"], { env, stdio: ["pipe", "ignore", "ignore"], detached: true }));
+  } catch {
+    return undefined;
+  }
+  const exited = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    child.once("error", () => resolve());
+  });
+  let gone = false;
+  void exited.then(() => {
+    gone = true;
+  });
+  child.stdin?.on("error", () => {}); // child gone early: `gone` reports it
+
+  let plan: string | undefined;
+  try {
+    child.stdin?.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })}\n`,
+    );
+    let info: { httpPort: number; csrfToken: string } | undefined;
+    while (!gone && Date.now() < deadline && plan === undefined) {
+      info ??= child.pid === undefined ? undefined : await readDaemonInfo(dir, child.pid);
+      if (info) {
+        try {
+          const res = await postLocal(
+            false,
+            info.httpPort,
+            USER_STATUS_PATH,
+            {
+              "Content-Type": "application/json",
+              "Connect-Protocol-Version": "1",
+              "X-Codeium-Csrf-Token": info.csrfToken,
+            },
+            "{}",
+            Math.max(1, Math.min(APP_REQUEST_TIMEOUT_MS, deadline - Date.now())),
+          );
+          const raw: unknown = res.status === 200 ? JSON.parse(res.body) : undefined;
+          const tier =
+            isRecord(raw) && isRecord(raw.userStatus) && isRecord(raw.userStatus.userTier)
+              ? raw.userStatus.userTier.name
+              : undefined;
+          if (typeof tier === "string" && tier !== "") {
+            plan = tier;
+            break;
+          }
+        } catch {
+          // not serving yet, or not JSON: poll again
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, AGY_PLAN_POLL_MS));
+    }
+  } finally {
+    if (plan !== undefined && !gone) {
+      // stdin EOF lets agy exit 0 and remove its discovery file; the kill covers a child that does not.
+      child.stdin?.end();
+      let grace: NodeJS.Timeout | undefined;
+      await Promise.race([
+        exited,
+        new Promise((resolve) => (grace = setTimeout(resolve, AGY_PLAN_EXIT_GRACE_MS))),
+      ]);
+      clearTimeout(grace);
+    }
+    signalChild(child, "SIGKILL");
+  }
+  return plan;
 }
 
 /** Never throws; `timeoutMs` exists so the timeout path is testable. */
@@ -631,7 +747,7 @@ export async function readAgyUsage(
     return fail("agy /usage output is not JSON");
   }
   const reading = parseAgyUsage(raw, Date.now());
-  const email = reading.error ? undefined : await readAgyEmail(env);
+  const email = reading.error ? undefined : await readAgyEmail(bin, env);
   return email ? { ...reading, email } : reading;
 }
 
@@ -653,6 +769,26 @@ export const agyCreditExhausted = (f: WorkerFailure): boolean =>
 export const agyCreditUnspent = (f: WorkerFailure): boolean =>
   /API key not valid|API_KEY_INVALID|Error 429\b|RESOURCE_EXHAUSTED/.test(f.message);
 
+/** `readPlan` is the seam that keeps tests from spawning `agy acp`; a plan read failure only leaves `plan` unset. */
+export async function findAgy(
+  bin: string,
+  env?: Record<string, string>,
+  readPlan: (bin: string, env: Record<string, string>) => Promise<string | undefined> = readAgyPlan,
+): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
+  const spawnEnv = agyEnv(env);
+  let version: string;
+  try {
+    version = await versionLine(bin, spawnEnv);
+  } catch (err) {
+    return { error: errorMessage(err) };
+  }
+  const [email, plan] = await Promise.all([
+    readAgyEmail(bin, spawnEnv),
+    readPlan(bin, spawnEnv).catch(() => undefined),
+  ]);
+  return { version, ...(plan ? { plan } : {}), ...(email ? { email } : {}) };
+}
+
 export const agyAdapter: AgentAdapter = {
   id: "agy",
   // agy keeps its OAuth token in one OS keyring item that HOME does not move: an account's sign-in would replace @default's (R48).
@@ -662,19 +798,7 @@ export const agyAdapter: AgentAdapter = {
     return clientName === "antigravity-client";
   },
 
-  async find(
-    bin: string,
-    env?: Record<string, string>,
-  ): Promise<{ version: string; email?: string } | { error: string }> {
-    const spawnEnv = agyEnv(env);
-    try {
-      const version = await versionLine(bin, spawnEnv);
-      const email = await readAgyEmail(spawnEnv);
-      return { version, ...(email ? { email } : {}) };
-    } catch (err) {
-      return { error: errorMessage(err) };
-    }
-  },
+  find: (bin: string, env?: Record<string, string>) => findAgy(bin, env),
 
   readUsage(bin: string, env?: Record<string, string>): Promise<AgentReading> {
     return readAgy(bin, undefined, env);

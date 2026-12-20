@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-// Fake `agy`: --version, `-p /usage --output-format json` (readAgyUsage), and `acp`, which runs fake-agent.ts
-// with the script in FAKE_AGY_ACP_SCRIPT.
+// Fake `agy`: --version, `login --status` (FAKE_AGY_EMAIL), `-p /usage --output-format json` (readAgyUsage), and
+// `acp`, which runs fake-agent.ts with the script in FAKE_AGY_ACP_SCRIPT, or with FAKE_AGY_DAEMON set acts as the
+// language server readAgyPlan polls.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { delimiter, dirname } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { delimiter, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2).join(" ");
 if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true") {
@@ -23,13 +27,70 @@ if (args === "--version") {
   process.exit(0);
 }
 
-if (args === "acp") {
+if (args === "login --status") {
+  const email = process.env.FAKE_AGY_EMAIL;
+  process.stdout.write(email ? `Signed in as ${email} (Google OAuth).\n` : "Not signed in.\n");
+  process.exit(0);
+}
+
+// FAKE_AGY_DAEMON: JSON { tier?: string, notReady?: number, noFile?: true, ignoreEof?: true }. After `initialize`,
+// serves GetUserStatus (the first `notReady` replies carry no tier) and writes its discovery file unless noFile;
+// on stdin EOF removes the file and exits 0 unless ignoreEof.
+if (args === "acp" && process.env.FAKE_AGY_DAEMON) {
+  const opts = JSON.parse(process.env.FAKE_AGY_DAEMON);
+  if (process.env.FAKE_AGY_PID) {
+    writeFileSync(process.env.FAKE_AGY_PID, String(process.pid), "utf8");
+  }
+  const dir = join(process.env.HOME ?? "", ".gemini", "antigravity-cli", "daemon");
+  let file = "";
+  let served = 0;
+  const server = createServer((req, res) => {
+    const ok =
+      req.method === "POST" &&
+      req.url === "/exa.language_server_pb.LanguageServerService/GetUserStatus" &&
+      req.headers["x-codeium-csrf-token"] === "fake-csrf" &&
+      req.headers["connect-protocol-version"] === "1";
+    served++;
+    res.writeHead(ok ? 200 : 403, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify(
+        ok && served > (opts.notReady ?? 0) && opts.tier
+          ? { userStatus: { userTier: { id: "g1-pro-tier", name: opts.tier } } }
+          : { message: "You are not logged into Antigravity." },
+      ),
+    );
+  });
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    if (JSON.parse(line).method === "initialize" && !opts.noFile) {
+      server.listen(0, "127.0.0.1", () => {
+        const port = (server.address() as AddressInfo).port;
+        mkdirSync(dir, { recursive: true });
+        file = join(dir, `cli_${port}.json`);
+        writeFileSync(
+          file,
+          JSON.stringify({ pid: process.pid, httpPort: port, csrfToken: "fake-csrf" }),
+          "utf8",
+        );
+      });
+    }
+  });
+  lines.on("close", () => {
+    if (opts.ignoreEof) {
+      return;
+    }
+    if (file) {
+      rmSync(file, { force: true });
+    }
+    process.exit(0);
+  });
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+} else if (args === "acp") {
   process.argv[2] = process.env.FAKE_AGY_ACP_SCRIPT ?? "{}";
   await import("./fake-agent.ts");
   await new Promise(() => {});
-}
-
-if (args !== "-p /usage --output-format json") {
+} else if (args !== "-p /usage --output-format json") {
   console.error(`unexpected invocation: ${args}`);
   process.exit(2);
 }
