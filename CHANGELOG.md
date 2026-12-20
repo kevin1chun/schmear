@@ -2,6 +2,16 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are 0.x until 1.0, and a minor version may break. Breaking means a change to the `delegate` or `usage` tool schemas, config `version: 1` and its keys, the lane keys in tier entries, or the CLI commands and flags.
 
+## [Unreleased]
+
+### Added
+
+- Every account shows its plan beside its email in `schmear init`, `schmear usage` and the `usage` tool, as its provider names it (`Max 5x`, `Plus`, `Google AI Pro`); Antigravity's and Cursor's plans appear only in init, and OpenCode has none.
+
+### Fixed
+
+- Codex reports its login email for logins stored in the OS keyring, and accepts every paid ChatGPT plan instead of only eight.
+
 ## [0.11.2] - 2026-12-19
 
 ### Fixed
