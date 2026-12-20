@@ -184,7 +184,7 @@ Every subscription is `<agent>@<nickname>`. The login each CLI already has is `@
 | claude | `CLAUDE_CONFIG_DIR` | `claude auth login` |
 | codex | `CODEX_HOME` | `codex login` |
 | grok | `GROK_HOME` | `grok login` |
-| agy | `HOME` | run `agy` and sign in |
+| agy | `HOME`, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` | run `agy` and sign in |
 
 After the subscription checklist, `schmear init` asks "Add another subscription?" with the providers it found and Done. Picking one:
 
@@ -202,7 +202,7 @@ A sign-in that does not finish, a login whose usage cannot be read, or a Claude 
 - Pools and lanes carry the nickname: pool `claude-fable@work`, lane `claude@work:claude-opus-5-5`, and each delegate result names its `account`. Tier entries name no account, so `claude:claude-opus-5-5@medium` applies to every Claude subscription, and the router weighs each by its own pace.
 - Labeled accounts are fixed; `@default` is whatever login your CLI holds, and `/login` can change it. The reserve and the tie-break against the driver's provider go to the session holder: `@default`'s login, matched by email to a labeled account when one has it (then `@default` is skipped as `routes as <account>` and the labeled account routes), else `@default` itself. A credit pool is its owner account's worker with a different bill: `claude-credits@k1c` runs with `claude@k1c`'s CLI login, settings and MCP servers, bills only the pool's API key, and nests under `claude@k1c` in `schmear usage`. An API-only pool, or one whose account you untick, uses the first enabled login of that agent (`@default` first), and `schmear usage` names it (`side · API credits only · runs under claude@default`); the borrowed login lends its CLI and settings, never its quota.
 - An `agents` allowlist on `delegate` names agents (`claude`), and covers every subscription of each.
-- An Antigravity account runs with `HOME` set to its directory, so its workers see that directory's `.gitconfig` and `.ssh`, not yours.
+- An Antigravity account runs with `HOME` set to its directory and its login token in a file there instead of your Keychain or keyring, so its workers see that directory's `.gitconfig` and `.ssh`, not yours. To use its login by hand, set both variables from the table.
 - Whether a provider lets one person use several of its subscriptions this way is a matter of its terms; see [safety.md](safety.md#terms-of-service).
 
 ## Credit pools

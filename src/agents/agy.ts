@@ -561,13 +561,8 @@ export async function readAgy(
   return { ...cli, error: `${cli.error} (app: ${"fallthrough" in app ? app.fallthrough : app.error})` };
 }
 
-/** Merges an account overlay with agy defaults; forces file-backed OAuth when `HOME` is overlaid so macOS Keychain is not shared with `@default`. */
 const agyEnv = (overlay?: Record<string, string>): Record<string, string> =>
-  workerEnv({
-    ...(overlay?.HOME ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } : {}),
-    ...overlay,
-    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-  });
+  workerEnv({ ...overlay, AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
 
 /** Never throws; `timeoutMs` exists so the timeout path is testable. */
 export async function readAgyUsage(
@@ -647,6 +642,7 @@ export const agyCreditUnspent = (f: WorkerFailure): boolean =>
 
 export const agyAdapter: AgentAdapter = {
   id: "agy",
+  // agy keeps its OAuth token in the OS keyring under a fixed name, so HOME alone would share @default's login.
   home: { env: "HOME", login: [], extraEnv: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } },
 
   isClient(clientName: string): boolean {

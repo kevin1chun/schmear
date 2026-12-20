@@ -50,7 +50,6 @@ if (process.env.FAKE_AGY_INSPECT) {
       open: probe("open", ["https://example.com"]),
       xdgOpen: probe("xdg-open", ["https://example.com"]),
       browserExec: process.env.BROWSER ? probe(process.env.BROWSER, ["https://example.com"]) : null,
-      forceFileTokenStorage: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? "",
     }),
     "utf8",
   );

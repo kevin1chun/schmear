@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are 0.x until 1.0, and a minor version may break. Breaking means a change to the `delegate` or `usage` tool schemas, config `version: 1` and its keys, the lane keys in tier entries, or the CLI commands and flags.
 
+## [Unreleased]
+
+### Fixed
+
+- An added Antigravity account no longer signs in and reads as `@default`: it now keeps its OAuth token in a file under its own directory instead of the shared Keychain or keyring.
+
 ## [0.11.0] - 2026-12-19
 
 ### Changed

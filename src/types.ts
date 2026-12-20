@@ -209,8 +209,8 @@ export interface AgentAdapter {
   id: AgentId;
   isClient(clientName: string): boolean;
   // error: why detection failed, printed by init; plan, email: the subscription tier and login email, when the CLI reports them
-  // home: the env var that points the CLI at a separate login (an account), optional companion env vars
-  // needed to keep that login isolated (e.g. file-backed token storage), and the args that sign in to it;
+  // home: the env var that points the CLI at a separate login (an account), any other vars that login needs
+  // (extraEnv), and the args that sign in to it;
   // absent: the agent supports only its default login
   home?: { env: string; login: string[]; extraEnv?: Record<string, string> };
   // env: overlay merged into every workerEnv this call makes, selecting an account's login
@@ -224,7 +224,7 @@ export interface AgentAdapter {
   quotaRateLimit?(rateLimit: unknown, allowSpend: boolean): boolean; // a live rate-limit notice that ends the run as quota (§10 step 6)
 }
 
-/** Env overlay that points an adapter at a non-default account's home. */
+/** An added account's env overlay. */
 export function homeEnv(home: NonNullable<AgentAdapter["home"]>, dir: string): Record<string, string> {
   return { ...home.extraEnv, [home.env]: dir };
 }

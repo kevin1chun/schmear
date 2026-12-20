@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, stat, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, sep } from "node:path";
+import { dirname, extname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
@@ -146,22 +146,6 @@ interface ServerCommand {
   args: string[];
 }
 
-/** Keeps an executable custom wrapper file (different basename than the PATH CLI), while still refreshing relocated/upgraded standard binaries. */
-async function resolvedPath(storedPath: string | undefined, detectedBin: string): Promise<string> {
-  if (
-    storedPath &&
-    basename(storedPath) !== basename(detectedBin) &&
-    (await isExecutable(storedPath)) &&
-    (await stat(storedPath).then(
-      (s) => s.isFile(),
-      () => false,
-    ))
-  ) {
-    return storedPath;
-  }
-  return detectedBin;
-}
-
 /** `init [--yes]` (§3.1, §12): detect, pick subscriptions, write config, read usage once, register in each host, check. */
 export async function init(
   opts: { yes: boolean; cliPath: string },
@@ -187,45 +171,42 @@ export async function init(
   );
 
   const prior = await readConfig();
-  const defaultId = (agent: AgentId) => instanceId(agent, DEFAULT_ACCOUNT);
   // Added subscriptions follow the default ones; one whose agent was not detected stays as stored.
   const accounts = Object.entries(prior.agents).flatMap(([id, entry]) => {
     const instance = parseInstance(id);
     return instance && instance.account !== DEFAULT_ACCOUNT ? [{ id, entry, ...instance }] : [];
   });
-  const { detected, accountFound, accountPaths } = await io.task(
+  const { detected, accountFound } = await io.task(
     "Looking for agent CLIs",
     async (update) => {
       let checked = 0;
       const detected = await Promise.all(
         ids.map(async (id) => {
-          const pathBin = await findExecutableOnPath(CLI_NAMES[id] ?? id);
-          const bin = pathBin ? await resolvedPath(prior.agents[defaultId(id)]?.path, pathBin) : undefined;
+          const bin = await findExecutableOnPath(CLI_NAMES[id] ?? id);
           const found = bin ? await adapters[id].find(bin) : undefined;
           update(`Looking for agent CLIs (${++checked}/${ids.length})`);
-          return { id, bin, pathBin, found };
+          return { id, bin, found };
         }),
       );
       const ok = (agent: AgentId) => {
         const found = detected.find((d) => d.id === agent)?.found;
         return found !== undefined && !("error" in found);
       };
-      const accountProbes = await Promise.all(
-        accounts
-          .filter((a) => ok(a.agent))
-          .map(async (a) => {
-            const pathBin = detected.find((d) => d.id === a.agent)?.pathBin as string;
-            const bin = await resolvedPath(a.entry.path, pathBin);
-            const env = homeEnv(
-              adapters[a.agent].home as NonNullable<AgentAdapter["home"]>,
-              a.entry.home as string,
-            );
-            return { id: a.id, bin, found: await adapters[a.agent].find(bin, env) };
-          }),
+      const accountFound = new Map(
+        await Promise.all(
+          accounts
+            .filter((a) => ok(a.agent))
+            .map(async (a) => {
+              const bin = detected.find((d) => d.id === a.agent)?.bin as string;
+              const env = homeEnv(
+                adapters[a.agent].home as NonNullable<AgentAdapter["home"]>,
+                a.entry.home as string,
+              );
+              return [a.id, await adapters[a.agent].find(bin, env)] as const;
+            }),
+        ),
       );
-      const accountFound = new Map(accountProbes.map((p) => [p.id, p.found] as const));
-      const accountPaths = new Map(accountProbes.map((p) => [p.id, p.bin] as const));
-      return { detected, accountFound, accountPaths };
+      return { detected, accountFound };
     },
     ({ detected }) => `Found ${detected.filter((d) => d.bin).length} of ${ids.length} agent CLIs`,
   );
@@ -263,6 +244,7 @@ export async function init(
   }
 
   const foundOf = (id: AgentId) => detected.find((d) => d.id === id)?.found;
+  const defaultId = (agent: AgentId) => instanceId(agent, DEFAULT_ACCOUNT);
   // Each detected login's plan and email by instance id.
   const plans = new Map<string, string>();
   const emails = new Map<string, string>();
@@ -345,7 +327,7 @@ export async function init(
       accounts.map((a) => [
         a.id,
         workers.includes(a.agent)
-          ? { ...a.entry, consent: chosen.includes(a.id), path: accountPaths.get(a.id) as string }
+          ? { ...a.entry, consent: chosen.includes(a.id), path: hosts.get(a.agent) as string }
           : a.entry,
       ]),
     ),
@@ -373,7 +355,7 @@ export async function init(
       const addSubscription = async (agent: AgentId): Promise<void> => {
         const adapter = adapters[agent];
         const home = adapter.home as NonNullable<AgentAdapter["home"]>;
-        const bin = detected.find((d) => d.id === agent)?.pathBin as string;
+        const bin = hosts.get(agent) as string;
         const name = NAMES[agent];
         const nickname = await io.text(`Nickname for this ${name} subscription`, {
           placeholder: "work",
