@@ -35,6 +35,7 @@ export interface ClaudeDeps {
   fetch: typeof fetch;
   cli(bin: string, env?: Record<string, string>): Promise<AgentReading>;
   version?(bin: string, env: NodeJS.ProcessEnv): Promise<string | undefined>;
+  plan?(bin: string, env: NodeJS.ProcessEnv): Promise<string | undefined>;
 }
 
 const SECURITY_BIN = "/usr/bin/security";
@@ -447,17 +448,58 @@ export async function readClaudeOAuth(
   return { ...reading, source: "oauth" };
 }
 
+const PLAN_TIERS: Record<string, string> = { max_5x: "Max 5x", max_20x: "Max 20x" };
+const SUBSCRIPTIONS: Record<string, string> = {
+  pro: "Pro",
+  max: "Max",
+  team: "Team",
+  enterprise: "Enterprise",
+};
+
+/** The login's plan name from `claude auth status --json`; `planTier` alone carries the Max 5x/20x split. */
+export function claudePlan(status: unknown): string | undefined {
+  if (!isRecord(status)) return undefined;
+  const { planTier, subscriptionType } = status;
+  if (typeof planTier === "string" && planTier in PLAN_TIERS) return PLAN_TIERS[planTier];
+  if (typeof subscriptionType !== "string" || subscriptionType === "") return undefined;
+  return SUBSCRIPTIONS[subscriptionType] ?? subscriptionType;
+}
+
+async function readClaudePlan(bin: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(bin, ["auth", "status", "--json"], {
+      env,
+      timeout: DETECT_TIMEOUT_MS,
+    });
+    return claudePlan(JSON.parse(stdout));
+  } catch {
+    return undefined;
+  }
+}
+
 export const claudeDeps: ClaudeDeps = {
   readToken: (env) => readClaudeToken(env),
   fetch,
   cli: (bin, env) => readClaudeUsage(bin, undefined, env),
   version: detectClaudeVersion,
+  plan: readClaudePlan,
 };
 
 /** `get_usage` first, falling back to the OAuth usage endpoint when the CLI read fails; never throws. */
 export async function readClaude(
   bin: string,
   deps: ClaudeDeps = claudeDeps,
+  env?: Record<string, string>,
+): Promise<AgentReading> {
+  const plan = deps.plan?.(bin, workerEnv(env)).catch(() => undefined);
+  const reading = await readClaudeUsageOrOAuth(bin, deps, env);
+  const found = await plan;
+  return found ? { ...reading, plan: found } : reading;
+}
+
+async function readClaudeUsageOrOAuth(
+  bin: string,
+  deps: ClaudeDeps,
   env?: Record<string, string>,
 ): Promise<AgentReading> {
   let cli: AgentReading;
@@ -580,9 +622,10 @@ export const claudeAdapter: AgentAdapter = {
         error: `claude uses an API key from ${JSON.stringify(status.apiKeySource)}, which workers would bill`,
       };
     }
+    const plan = claudePlan(status);
     return {
       version,
-      ...(typeof status.planTier === "string" ? { plan: status.planTier } : {}),
+      ...(plan ? { plan } : {}),
       ...(typeof status.email === "string" ? { email: status.email } : {}),
     };
   },
