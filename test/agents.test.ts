@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { describe, it, mock } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { agyAdapter, agyCreditExhausted, agyCreditSpec, agyCreditUnspent } from "../src/agents/agy.ts";
+import {
+  agyAdapter,
+  agyCreditExhausted,
+  agyCreditSpec,
+  agyCreditUnspent,
+  findAgy,
+} from "../src/agents/agy.ts";
 import { claudeAdapter, isClaudeQuotaRateLimit } from "../src/agents/claude.ts";
 import { codexAdapter, codexConfigPath, codexMode } from "../src/agents/codex.ts";
 import { grokAdapter, grokDeps, grokHome, parseGrokProto } from "../src/agents/grok.ts";
@@ -499,7 +505,7 @@ process.exit(1);
   return binPath;
 }
 
-function writeFakeAgy(dir: string, opts: { version?: string; fail?: boolean } = {}): string {
+function writeFakeAgy(dir: string, opts: { version?: string; fail?: boolean; email?: string } = {}): string {
   const binPath = join(dir, "agy");
   const script = `#!${process.execPath}
 const args = process.argv.slice(2);
@@ -516,6 +522,10 @@ if (args[0] === "--version") {
     process.exit(1);
   }
   process.stdout.write(${JSON.stringify(`${opts.version ?? "1.5.14"}\n`)});
+  process.exit(0);
+}
+if (args.join(" ") === "login --status" && ${JSON.stringify(opts.email ?? "")}) {
+  process.stdout.write(${JSON.stringify(`Signed in as ${opts.email} (Google OAuth).\n`)});
   process.exit(0);
 }
 process.exit(1);
@@ -1005,9 +1015,16 @@ describe("agyAdapter", () => {
     try {
       await withEnv({ PATH: dir, GEMINI_API_KEY: "strip-me" }, async () => {
         const binPath = writeFakeAgy(dir);
+        // The fake's acp and login --status exit 1: no plan, no email, and find still succeeds.
         assert.deepEqual(await agyAdapter.find(binPath, { HOME: dir }), { version: "1.5.14" });
+        writeFakeAgy(dir, { email: "me@example.com" });
+        assert.deepEqual(await findAgy(binPath, { HOME: dir }, async () => "Google AI Pro"), {
+          version: "1.5.14",
+          plan: "Google AI Pro",
+          email: "me@example.com",
+        });
         writeFakeAgy(dir, { fail: true });
-        const failed = await agyAdapter.find(binPath);
+        const failed = await findAgy(binPath, undefined, async () => "Google AI Pro");
         assert.ok("error" in failed);
         assert.match(failed.error, /--version/);
       });

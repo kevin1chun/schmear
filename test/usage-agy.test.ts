@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, mock } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { workerEnv } from "../src/acp.ts";
 import {
   AGY_USAGE_TIMEOUT_MS,
   type AgyAppDeps,
-  agyAdapter,
+  findAgy,
   findAgyAppServers,
   parseAgyGroups,
   parseAgyUsage,
@@ -16,6 +25,7 @@ import {
   parseListeningPorts,
   readAgy,
   readAgyApp,
+  readAgyPlan,
   readAgyUsage,
 } from "../src/agents/agy.ts";
 import type { AgentReading } from "../src/types.ts";
@@ -331,46 +341,121 @@ describe("readAgyUsage", () => {
 });
 
 describe("agy login email", () => {
-  const LOG_LINES = [
-    "I1219 server_oauth.go:101] applyAuthResult: email=old@example.com, authMethod=oauth",
-    "I1219 other.go:1] unrelated",
-    "I1219 server_oauth.go:101] applyAuthResult: email=new@example.com, authMethod=oauth",
-    "I1219 other.go:1] trailing",
-  ];
-
-  function withHome<T>(log: string | undefined, fn: (home: string) => Promise<T>): Promise<T> {
-    const home = mkdtempSync(join(tmpdir(), "schmear-agy-home-"));
-    if (log !== undefined) {
-      mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
-      writeFileSync(join(home, ".gemini", "antigravity-cli", "cli.log"), log, "utf8");
+  async function usage(email?: string): Promise<AgentReading> {
+    const prev = { ...process.env };
+    process.env.FAKE_AGY_OUT = fixturePath("agy-usage.json");
+    if (email) process.env.FAKE_AGY_EMAIL = email;
+    try {
+      return await readAgyUsage(FAKE_AGY);
+    } finally {
+      delete process.env.FAKE_AGY_OUT;
+      delete process.env.FAKE_AGY_EMAIL;
+      Object.assign(process.env, prev);
     }
-    return fn(home).finally(() => rmSync(home, { recursive: true, force: true }));
   }
 
-  it("readAgyUsage and find carry the last logged email from the overlay HOME", async () => {
-    await withHome(`${LOG_LINES.join("\n")}\n`, async (home) => {
-      const prev = process.env.FAKE_AGY_OUT;
-      process.env.FAKE_AGY_OUT = fixturePath("agy-usage.json");
-      try {
-        const usage = await readAgyUsage(FAKE_AGY, undefined, { HOME: home });
-        assert.equal(usage.error, undefined);
-        assert.equal(usage.email, "new@example.com");
-      } finally {
-        if (prev === undefined) delete process.env.FAKE_AGY_OUT;
-        else process.env.FAKE_AGY_OUT = prev;
-      }
-      const found = await agyAdapter.find(FAKE_AGY, { HOME: home });
-      assert.deepEqual(found, { version: "1.5.14", email: "new@example.com" });
+  it("readAgyUsage and find carry the email from agy login --status", async () => {
+    const reading = await usage("new@example.com");
+    assert.equal(reading.error, undefined);
+    assert.equal(reading.email, "new@example.com");
+    const found = await findAgy(FAKE_AGY, { FAKE_AGY_EMAIL: "new@example.com" }, async () => undefined);
+    assert.deepEqual(found, { version: "1.5.14", email: "new@example.com" });
+  });
+
+  it("omits email when agy is not signed in", async () => {
+    assert.equal((await usage()).email, undefined);
+    assert.deepEqual(await findAgy(FAKE_AGY, {}, async () => undefined), { version: "1.5.14" });
+  });
+});
+
+describe("agy plan", () => {
+  function withHome<T>(fn: (home: string) => Promise<T>): Promise<T> {
+    const home = mkdtempSync(join(tmpdir(), "schmear-agy-home-"));
+    return fn(home).finally(() => rmSync(home, { recursive: true, force: true }));
+  }
+  const daemonDir = (home: string) => join(home, ".gemini", "antigravity-cli", "daemon");
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const env = (home: string, daemon: Record<string, unknown>) =>
+    workerEnv({
+      HOME: home,
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+      FAKE_AGY_DAEMON: JSON.stringify(daemon),
+      FAKE_AGY_PID: join(home, "pid"),
+    });
+
+  it("polls our acp child's GetUserStatus until a tier appears, then ends it so it removes its file", async () => {
+    await withHome(async (home) => {
+      const plan = await readAgyPlan(FAKE_AGY, env(home, { tier: "Google AI Pro", notReady: 2 }));
+      assert.equal(plan, "Google AI Pro");
+      const pid = Number(readFileSync(join(home, "pid"), "utf8"));
+      await waitFor(() => !alive(pid));
+      assert.deepEqual(readdirSync(daemonDir(home)), []);
     });
   });
 
-  it("omits email when the log is missing or has no auth line", async () => {
-    for (const log of [undefined, "I1219 other.go:1] unrelated\n"]) {
-      await withHome(log, async (home) => {
-        const found = await agyAdapter.find(FAKE_AGY, { HOME: home });
-        assert.deepEqual(found, { version: "1.5.14" });
+  it("ignores another process's discovery file", async () => {
+    await withHome(async (home) => {
+      mkdirSync(daemonDir(home), { recursive: true });
+      writeFileSync(
+        join(daemonDir(home), "cli_1.json"),
+        JSON.stringify({ pid: process.pid, httpPort: 1, csrfToken: "x" }),
+        "utf8",
+      );
+      assert.equal(await readAgyPlan(FAKE_AGY, env(home, { tier: "Google AI Pro" })), "Google AI Pro");
+    });
+  });
+
+  it("kills a child that outlives stdin EOF", async () => {
+    await withHome(async (home) => {
+      assert.equal(
+        await readAgyPlan(FAKE_AGY, env(home, { tier: "Google AI Pro", ignoreEof: true })),
+        "Google AI Pro",
+      );
+      const pid = Number(readFileSync(join(home, "pid"), "utf8"));
+      await waitFor(() => !alive(pid));
+    });
+  });
+
+  it("gives up at the deadline and kills the child when no tier or no discovery file appears", async () => {
+    for (const daemon of [{ noFile: true }, {}]) {
+      await withHome(async (home) => {
+        const started = Date.now();
+        assert.equal(await readAgyPlan(FAKE_AGY, env(home, daemon), 1_500), undefined);
+        assert.ok(Date.now() - started < 5_000);
+        const pid = Number(readFileSync(join(home, "pid"), "utf8"));
+        await waitFor(() => !alive(pid));
       });
     }
+  });
+
+  it("is undefined when agy is missing or its acp exits", async () => {
+    await withHome(async (home) => {
+      assert.equal(await readAgyPlan(join(home, "missing"), env(home, {})), undefined);
+      const started = Date.now();
+      const exits = workerEnv({ HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: "false" });
+      assert.equal(await readAgyPlan(FAKE_AGY, exits), undefined);
+      assert.ok(Date.now() - started < 5_000);
+    });
+  });
+
+  it("find carries the plan and treats a failing plan read as no plan", async () => {
+    assert.deepEqual(await findAgy(FAKE_AGY, {}, async () => "Google AI Pro"), {
+      version: "1.5.14",
+      plan: "Google AI Pro",
+    });
+    assert.deepEqual(
+      await findAgy(FAKE_AGY, {}, async () => {
+        throw new Error("boom");
+      }),
+      { version: "1.5.14" },
+    );
   });
 });
 
