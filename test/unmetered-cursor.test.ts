@@ -60,7 +60,6 @@ describe("cursorAdapter", () => {
   it("parses cursor-agent status output including teamId and team spend", () => {
     assert.deepEqual(parseCursorStatus("✓ Logged in as stephen.bae@dave.com\nTeam: Dave (id 8951557)\n"), {
       email: "stephen.bae@dave.com",
-      plan: "Team: Dave",
       teamId: 8951557,
     });
     assert.deepEqual(parseCursorStatus("Logged in as me@example.com\n"), {

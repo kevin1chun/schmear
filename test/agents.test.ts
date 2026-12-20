@@ -14,6 +14,7 @@ import {
 } from "../src/agents/agy.ts";
 import { claudeAdapter, isClaudeQuotaRateLimit } from "../src/agents/claude.ts";
 import { codexAdapter, codexConfigPath, codexMode } from "../src/agents/codex.ts";
+import { cursorAdapter } from "../src/agents/cursor.ts";
 import { grokAdapter, grokDeps, grokHome, parseGrokProto } from "../src/agents/grok.ts";
 import { adapters } from "../src/agents/index.ts";
 import { opencodeAdapter } from "../src/agents/opencode.ts";
@@ -1156,5 +1157,43 @@ describe("adapter account overlay", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("cursorAdapter.find", () => {
+  const withAbout = async (json: string, fn: (bin: string) => Promise<void>): Promise<void> => {
+    const dir = mkdtempSync(join(tmpdir(), "schmear-cursor-find-"));
+    try {
+      const bin = join(dir, "cursor-agent");
+      writeFileSync(
+        bin,
+        `#!/bin/sh\n[ "$1" = about ] && [ "$2" = --format ] && [ "$3" = json ] || exit 2\nprintf '%s' '${json}'\n`,
+        { mode: 0o755 },
+      );
+      await fn(bin);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("reads version, plan and email from about --format json", async () => {
+    await withAbout(
+      '{"cliVersion":"2026.05.01-abc","subscriptionTier":"Free","userEmail":"me@x.com","model":"auto"}',
+      async (bin) => {
+        assert.deepEqual(await cursorAdapter.find(bin), {
+          version: "2026.05.01-abc",
+          plan: "Free",
+          email: "me@x.com",
+        });
+      },
+    );
+  });
+
+  it("fails when signed out (null fields)", async () => {
+    await withAbout('{"cliVersion":"1","subscriptionTier":null,"userEmail":null}', async (bin) => {
+      assert.deepEqual(await cursorAdapter.find(bin), {
+        error: "cursor-agent is not signed in (run `cursor-agent login`)",
+      });
+    });
   });
 });
