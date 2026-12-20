@@ -33,8 +33,8 @@ if (args === "login --status") {
   process.exit(0);
 }
 
-// FAKE_AGY_DAEMON: JSON { tier?: string, notReady?: number, noFile?: true, ignoreEof?: true }. After `initialize`,
-// serves GetUserStatus (the first `notReady` replies carry no tier) and writes its discovery file unless noFile;
+// FAKE_AGY_DAEMON: JSON { tier?: string, notReady?: number, noFile?: true, ignoreEof?: true }. Like agy, starts on the
+// first request after `initialize` (not on initialize itself): serves GetUserStatus (the first `notReady` replies carry no tier) and writes its discovery file unless noFile;
 // on stdin EOF removes the file and exits 0 unless ignoreEof.
 if (args === "acp" && process.env.FAKE_AGY_DAEMON) {
   const opts = JSON.parse(process.env.FAKE_AGY_DAEMON);
@@ -61,8 +61,16 @@ if (args === "acp" && process.env.FAKE_AGY_DAEMON) {
     );
   });
   const lines = createInterface({ input: process.stdin });
+  let initialized = false;
+  let started = false;
   lines.on("line", (line) => {
-    if (JSON.parse(line).method === "initialize" && !opts.noFile) {
+    const method = JSON.parse(line).method;
+    if (method === "initialize") {
+      initialized = true;
+      return;
+    }
+    if (initialized && !started && !opts.noFile) {
+      started = true;
       server.listen(0, "127.0.0.1", () => {
         const port = (server.address() as AddressInfo).port;
         mkdirSync(dir, { recursive: true });

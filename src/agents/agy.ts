@@ -640,8 +640,9 @@ export async function readAgyPlan(
 
   let plan: string | undefined;
   try {
+    // agy starts its language server on the first request after initialize; session/list reads, where session/new would save a conversation.
     child.stdin?.write(
-      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })}\n`,
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/list", params: {} })}\n`,
     );
     let info: { httpPort: number; csrfToken: string } | undefined;
     while (!gone && Date.now() < deadline && plan === undefined) {
