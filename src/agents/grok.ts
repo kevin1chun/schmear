@@ -53,7 +53,8 @@ interface GrokProtoPeriod {
 }
 /** grok.com answer: a wire percent, or a validated implicit zero (`implicitZero`). */
 type GrokProto =
-  { error: string } | { usedPercent: number; implicitZero: boolean; period: GrokProtoPeriod | null };
+  | { error: string }
+  | { usedPercent: number; implicitZero: boolean; period: GrokProtoPeriod | null };
 
 type GrokSource = "acp" | "grok.com" | "cli-proxy";
 
@@ -85,6 +86,12 @@ export function parseGrokCredits(json: unknown, now: number): GrokCredits {
   const usedPercent =
     num(config.creditUsagePercent) ?? (cap !== null && cap > 0 && used !== null ? (used / cap) * 100 : null);
   return { usedPercent, resetsAt, periodHours: (resetsAt - start) / 3_600_000 };
+}
+
+/** The billing reply's `subscription_tier`; absent means no subscription. */
+function grokPlan(billing: unknown): string | undefined {
+  const tier = isRecord(billing) ? billing.subscription_tier : undefined;
+  return typeof tier === "string" && tier !== "" ? tier : undefined;
 }
 
 /** A non-zero on-demand cap or prepaid balance (`Cent.val`, USD cents, https://github.com/steipete/CodexBar/blob/94cc400e1b190f444e2a4d1910c2d63cfbb47e9f/docs/grok.md) can bill past the plan, so the router skips Grok. */
@@ -418,11 +425,13 @@ export async function readGrokUsage(
       source = "grok.com";
     }
     const email = await deps.readEmail(env);
+    const plan = grokPlan(billing);
     return {
       agent: "grok",
       fetchedAt,
       source,
       ...(email === undefined ? {} : { email }),
+      ...(plan === undefined ? {} : { plan }),
       pools: [
         {
           id: "grok",
@@ -450,14 +459,23 @@ export const grokAdapter: AgentAdapter = {
   async find(
     bin: string,
     env?: Record<string, string>,
-  ): Promise<{ version: string; email?: string } | { error: string }> {
+  ): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
     try {
-      const [version, , email] = await Promise.all([
+      const [version, plan, email] = await Promise.all([
         versionLine(bin, workerEnv(env)),
-        withGrokAcp(bin, DETECT_TIMEOUT_MS, async () => {}, env),
+        withGrokAcp(
+          bin,
+          DETECT_TIMEOUT_MS,
+          (ctx) => ctx.request("_x.ai/billing", {}).then(grokPlan, () => undefined),
+          env,
+        ),
         readGrokEmail(env),
       ]);
-      return { version, ...(email === undefined ? {} : { email }) };
+      return {
+        version,
+        ...(plan === undefined ? {} : { plan }),
+        ...(email === undefined ? {} : { email }),
+      };
     } catch (err) {
       return { error: errorMessage(err) };
     }

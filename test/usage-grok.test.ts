@@ -338,6 +338,24 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     assert.equal("email" in (await readGrokUsage(acpPercent, stub({}).deps)), false);
   });
 
+  it("names the plan from subscription_tier, and none when absent", async () => {
+    assert.equal((await readGrokUsage(acpPercent, stub({}).deps)).plan, "SuperGrok");
+    assert.equal(
+      (
+        await readGrokUsage(
+          acpNoPercent,
+          stub({
+            [GROK_COM]: () =>
+              protoResponse(grpcWeb(response(f32(1, 30), period(WEEKLY, WEEK_START, WEEK_END)))),
+          }).deps,
+        )
+      ).plan,
+      "Free",
+    );
+    const proxy = await readGrokUsage(acpError, stub({ [PROXY]: () => Response.json(ON_DEMAND) }).deps);
+    assert.equal("plan" in proxy, false);
+  });
+
   it("adopts a grok.com wire percent with the ACP period", async () => {
     const otherWeek = period(WEEKLY, WEEK_START + HOUR, WEEK_END + HOUR);
     const s = stub({ [GROK_COM]: () => protoResponse(grpcWeb(response(f32(1, 30), otherWeek))) });

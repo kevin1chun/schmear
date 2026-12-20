@@ -445,7 +445,13 @@ function isAlive(pid: number): boolean {
 
 function writeFakeGrok(
   dir: string,
-  opts: { version?: string; initFail?: boolean; initError?: boolean } = {},
+  opts: {
+    version?: string;
+    initFail?: boolean;
+    initError?: boolean;
+    tier?: string;
+    billingError?: boolean;
+  } = {},
 ): string {
   const binPath = join(dir, "grok");
   const script = `#!${process.execPath}
@@ -475,6 +481,12 @@ if (args[0] === "--no-auto-update" && args[1] === "agent" && args[2] === "stdio"
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "auth required" } }) + "\\n");
       } else {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\\n");
+      }
+    } else if (msg.method === "_x.ai/billing") {
+      if (${JSON.stringify(Boolean(opts.billingError))}) {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "billing down" } }) + "\\n");
+      } else {
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ${JSON.stringify(opts.tier === undefined ? {} : { subscription_tier: opts.tier })} }) + "\\n");
       }
     }
   });
@@ -786,6 +798,13 @@ describe("grokAdapter", () => {
     try {
       await withEnv({ PATH: dir, GROK_HOME: dir, XAI_API_KEY: "strip-me" }, async () => {
         const binPath = writeFakeGrok(dir);
+        assert.deepEqual(await grokAdapter.find(binPath), { version: "grok 1.0.77 (50ca579fa996) [stable]" });
+        writeFakeGrok(dir, { tier: "SuperGrok" });
+        assert.deepEqual(await grokAdapter.find(binPath), {
+          version: "grok 1.0.77 (50ca579fa996) [stable]",
+          plan: "SuperGrok",
+        });
+        writeFakeGrok(dir, { billingError: true });
         assert.deepEqual(await grokAdapter.find(binPath), { version: "grok 1.0.77 (50ca579fa996) [stable]" });
         writeFakeGrok(dir, { initError: true });
         const authError = await grokAdapter.find(binPath);
