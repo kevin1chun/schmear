@@ -87,6 +87,7 @@ export interface QuotaRows {
 export interface QuotaReading {
   error?: string;
   email?: string;
+  plan?: string;
   warnings: string[];
   pools: Array<{
     id: string;
@@ -125,6 +126,7 @@ export function quotaAccount(account: string, reading: QuotaReading, credits: Qu
   return {
     account,
     ...(reading.email !== undefined ? { email: reading.email } : {}),
+    ...(reading.plan !== undefined ? { plan: reading.plan } : {}),
     ...(reading.error !== undefined ? { error: reading.error } : {}),
     warnings,
     pools,
@@ -393,6 +395,7 @@ function snapshotQuotas(s: Snapshot): QuotaRows {
   const toQuota = (r: SnapshotReading): QuotaReading => ({
     ...(r.skipped !== undefined ? { error: r.skipped } : {}),
     ...(r.email !== undefined ? { email: r.email } : {}),
+    ...(r.plan !== undefined ? { plan: r.plan } : {}),
     ...(r.login !== undefined ? { login: r.login } : {}),
     ...(r.owner !== undefined ? { owner: r.owner } : {}),
     warnings: r.warnings,

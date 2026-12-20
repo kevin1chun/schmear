@@ -258,6 +258,27 @@ describe("renderUsage", () => {
     );
   });
 
+  it("shows each login's email and plan from its reading", () => {
+    const snapshot: Snapshot = {
+      ...fixture,
+      readings: [
+        {
+          id: "claude@default",
+          email: "me@example.com",
+          plan: "Max 5x",
+          fetchedAt: now,
+          warnings: [],
+          pools: [{ id: "claude@default", windows: [short(1)] }],
+        },
+      ],
+      next: [],
+      notOffered: [],
+      tasks: [],
+    };
+    const out = stripVTControlCharacters(renderUsage(snapshot, { color: false, width: 100, now }));
+    assert.match(out, /● default {2}me@example\.com {2}Max 5x/);
+  });
+
   it("nests a credit pool under the login with its owner email, whatever its name", () => {
     const snapshot: Snapshot = {
       ...fixture,
