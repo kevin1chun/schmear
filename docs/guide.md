@@ -80,7 +80,7 @@ State lives in `~/.local/state/schmear/` (usage cache, offered-model lists, cred
 
 ## Tested versions
 
-Tested against `claude` 2.1.330, `codex` 0.147.0, `grok` 1.0.77 and `agy` 1.5.14. The package pins the adapters `@agentclientprotocol/claude-agent-acp` 0.110.0 and `@agentclientprotocol/codex-acp` 2.10.0 in `adapters/package.json`. Usage reads rely on undocumented vendor interfaces, so a CLI update can break them. Each agent's own CLI read runs first. Only when it fails does schmear read a credential: Claude Code's OAuth token for Claude, the `personal_access_token` or OAuth token in Codex's `auth.json` for Codex, the Antigravity app's local-server token for the default Antigravity login ([Safety](safety.md#trust-boundaries)). Subscription reads fail closed: a pool whose usage cannot be read is skipped (a credit pool is estimated instead).
+Tested against `claude` 2.1.330, `codex` 0.147.0, `grok` 1.0.77 and `agy` 1.5.14. The package pins the adapters `@agentclientprotocol/claude-agent-acp` 0.118.1 and `@agentclientprotocol/codex-acp` 2.16.1 in `adapters/package.json`. Usage reads rely on undocumented vendor interfaces, so a CLI update can break them. Each agent's own CLI read runs first. Only when it fails does schmear read a credential: Claude Code's OAuth token for Claude, the `personal_access_token` or OAuth token in Codex's `auth.json` for Codex, the Antigravity app's local-server token for the default Antigravity login ([Safety](safety.md#trust-boundaries)). Subscription reads fail closed: a pool whose usage cannot be read is skipped (a credit pool is estimated instead).
 
 ## Routing
 

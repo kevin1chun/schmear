@@ -134,17 +134,6 @@ describe("claudeAdapter.classifyFailure", () => {
     );
   });
 
-  it("classifies -32603 rate_limit with rejected status as quota", () => {
-    assert.equal(
-      claudeAdapter.classifyFailure({
-        code: -32603,
-        message: "Rate limited",
-        data: { errorKind: "rate_limit", rateLimit: { status: "rejected" } },
-      }),
-      "quota",
-    );
-  });
-
   it("classifies bare transient rate_limit as failed", () => {
     assert.equal(
       claudeAdapter.classifyFailure({
@@ -459,6 +448,8 @@ function writeFakeGrok(
     tier?: string;
     billingError?: boolean;
     billingSilent?: boolean;
+    initDelayMs?: number;
+    billingDelayMs?: number;
   } = {},
 ): string {
   const binPath = join(dir, "grok");
@@ -488,14 +479,14 @@ if (args[0] === "--no-auto-update" && args[1] === "agent" && args[2] === "stdio"
       if (${JSON.stringify(Boolean(opts.initError))}) {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "auth required" } }) + "\\n");
       } else {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\\n");
+        setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\\n"), ${opts.initDelayMs ?? 0});
       }
     } else if (msg.method === "_x.ai/billing") {
       if (${JSON.stringify(Boolean(opts.billingSilent))}) return;
       if (${JSON.stringify(Boolean(opts.billingError))}) {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "billing down" } }) + "\\n");
       } else {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ${JSON.stringify(opts.tier === undefined ? {} : { subscription_tier: opts.tier })} }) + "\\n");
+        setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ${JSON.stringify(opts.tier === undefined ? {} : { subscription_tier: opts.tier })} }) + "\\n"), ${opts.billingDelayMs ?? 0});
       }
     }
   });
@@ -649,34 +640,6 @@ describe("codexAdapter", () => {
     }
   });
 
-  it("classifies -32603 usageLimitExceeded as quota and transient errors as failed", () => {
-    assert.equal(
-      codexAdapter.classifyFailure({
-        code: -32603,
-        message: "Usage limit exceeded",
-        data: { codexErrorInfo: "usageLimitExceeded" },
-      }),
-      "quota",
-    );
-    assert.equal(
-      codexAdapter.classifyFailure({
-        code: -32603,
-        message: "Rate limited",
-        data: { codexErrorInfo: "rateLimitExceeded" },
-      }),
-      "failed",
-    );
-    assert.equal(
-      codexAdapter.classifyFailure({
-        code: -32000,
-        message: "Auth required",
-        data: { codexErrorInfo: "usageLimitExceeded" },
-      }),
-      "failed",
-    );
-    assert.equal(codexAdapter.classifyFailure({ message: "other error" }), "failed");
-  });
-
   it("finds codex only with a ChatGPT account, naming its plan, and names the reason when failing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "schmear-codex-find-"));
     try {
@@ -813,6 +776,12 @@ describe("grokAdapter", () => {
         const binPath = writeFakeGrok(dir);
         assert.deepEqual(await grokAdapter.find(binPath), { version: "grok 1.0.77 (50ca579fa996) [stable]" });
         writeFakeGrok(dir, { tier: "SuperGrok" });
+        assert.deepEqual(await grokAdapter.find(binPath), {
+          version: "grok 1.0.77 (50ca579fa996) [stable]",
+          plan: "SuperGrok",
+        });
+        // A loaded machine delays initialize by seconds, and billing takes grok 1.0.116 up to 600 ms; its wait starts after initialize.
+        writeFakeGrok(dir, { tier: "SuperGrok", initDelayMs: 9_500, billingDelayMs: 500 });
         assert.deepEqual(await grokAdapter.find(binPath), {
           version: "grok 1.0.77 (50ca579fa996) [stable]",
           plan: "SuperGrok",

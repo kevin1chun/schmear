@@ -52,6 +52,9 @@ import {
 } from "./types.ts";
 import { errorMessage, isExecutable, unreadable } from "./util.ts";
 
+/** ACP's "Quota exceeded" error: the Claude and Codex adapters fail a turn that hit the plan's limit with it. */
+const QUOTA_EXCEEDED = -32003;
+
 export const MAX_DESCRIPTION_CHARS = 80;
 const MAX_STDERR_LINES = 20;
 const MAX_ERROR_CHARS = 2048;
@@ -857,7 +860,11 @@ export async function delegate(
             await next(currentKey, `rerouted from ${current.id}: would bill ${failure.auth}`);
             continue;
           }
-          if (overage || poolStopped || (failure && adapter.classifyFailure(failure) === "quota")) {
+          if (
+            overage ||
+            poolStopped ||
+            (failure && (failure.code === QUOTA_EXCEEDED || adapter.classifyFailure(failure) === "quota"))
+          ) {
             const inst = readOf(current);
             if (noVendorWindow(readings.get(inst))) {
               try {

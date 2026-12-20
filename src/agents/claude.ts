@@ -648,17 +648,8 @@ export const claudeAdapter: AgentAdapter = {
   quotaRateLimit: isClaudeQuotaRateLimit,
 
   classifyFailure(f: WorkerFailure): "quota" | "failed" {
-    if (f.code === -32603 && isRecord(f.data)) {
-      if (f.data.errorKind === "billing_error") {
-        return "quota";
-      }
-      if (
-        f.data.errorKind === "rate_limit" &&
-        isRecord(f.data.rateLimit) &&
-        f.data.rateLimit.status === "rejected"
-      ) {
-        return "quota";
-      }
+    if (f.code === -32603 && isRecord(f.data) && f.data.errorKind === "billing_error") {
+      return "quota";
     }
     if (isClaudeQuotaRateLimit(f.rateLimit, false)) {
       return "quota";

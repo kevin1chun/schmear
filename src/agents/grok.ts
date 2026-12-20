@@ -448,7 +448,8 @@ export async function readGrokUsage(
   }
 }
 
-const PLAN_MARGIN_MS = 1_000;
+/** Billing answers in under a second; its wait starts once initialize answers, which a loaded machine can delay to ~9 s. */
+const PLAN_TIMEOUT_MS = 3_000;
 
 export const grokAdapter: AgentAdapter = {
   id: "grok",
@@ -462,22 +463,19 @@ export const grokAdapter: AgentAdapter = {
     bin: string,
     env?: Record<string, string>,
   ): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
-    const started = Date.now();
     try {
       const [version, plan, email] = await Promise.all([
         versionLine(bin, workerEnv(env)),
         withGrokAcp(
           bin,
-          DETECT_TIMEOUT_MS,
+          DETECT_TIMEOUT_MS + PLAN_TIMEOUT_MS,
           async (ctx) => {
-            // A slow billing reply only drops the plan: it must settle before the detect kill fails `find`.
+            // A slow billing reply only drops the plan; the kill leaves billing its full wait after a slow initialize.
             const cutoff = new AbortController();
             try {
               return await Promise.race([
                 ctx.request("_x.ai/billing", {}).then(grokPlan, () => undefined),
-                sleep(Math.max(0, started + DETECT_TIMEOUT_MS - PLAN_MARGIN_MS - Date.now()), undefined, {
-                  signal: cutoff.signal,
-                }).catch(() => undefined),
+                sleep(PLAN_TIMEOUT_MS, undefined, { signal: cutoff.signal }).catch(() => undefined),
               ]);
             } finally {
               cutoff.abort();

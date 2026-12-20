@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { workerEnv } from "../src/acp.ts";
 import { agyAdapter } from "../src/agents/agy.ts";
 import { claudeAdapter } from "../src/agents/claude.ts";
+import { codexAdapter } from "../src/agents/codex.ts";
 import { opencodeAdapter } from "../src/agents/opencode.ts";
 import {
   decodeSession,
@@ -1040,6 +1041,35 @@ describe("routing", () => {
       assert.equal((await decodeSession(result?.session ?? ""))?.tier, 10);
     });
   });
+
+  for (const [agent, other, data, lanes] of [
+    [
+      "claude",
+      "codex",
+      { errorKind: "rate_limit", rateLimit: { status: "rejected" } },
+      ["claude@default:haiku", "codex@default:gpt-6-luna"],
+    ],
+    ["codex", "claude", { poolId: "codex" }, ["codex@default:gpt-6-luna", "claude@default:haiku"]],
+  ] as const) {
+    it(`reroutes ${agent} on ACP's -32003 Quota exceeded`, async () => {
+      await withTempDir(async (dir) => {
+        const { adapters, launched } = setup({
+          [agent]: {
+            usage: (i: number) => reading(agent, i === 0 ? 0.9 : 0),
+            script: () => ({ error: { code: -32003, message: "Quota exceeded", data } }),
+            classifyFailure:
+              agent === "claude" ? claudeAdapter.classifyFailure : codexAdapter.classifyFailure,
+          },
+          [other]: { usage: () => reading(other, 0.8) },
+        });
+        const [result] = await delegate({ tasks: [open(dir)] }, noAbort(), adapters);
+        assert.equal(result?.status, "done");
+        assert.equal(result?.provider, other);
+        assert.deepEqual(launched, lanes);
+        assert.deepEqual(result?.notes, [`rerouted from ${lanes[0]}: quota`]);
+      });
+    });
+  }
 
   it("keeps a bare rate_limit failed", async () => {
     await withTempDir(async (dir) => {

@@ -3,7 +3,7 @@ import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { workerEnv } from "../acp.ts";
 import { cycleBounds } from "../state.ts";
-import type { AgentAdapter, AgentReading, Lane, LaunchSpec, Window, WorkerFailure } from "../types.ts";
+import type { AgentAdapter, AgentReading, Lane, LaunchSpec, Window } from "../types.ts";
 import {
   errorMessage,
   execFileAsync,
@@ -922,10 +922,7 @@ export const codexAdapter: AgentAdapter = {
     return spec;
   },
 
-  classifyFailure(f: WorkerFailure): "quota" | "failed" {
-    if (f.code === -32603 && isRecord(f.data) && f.data.codexErrorInfo === "usageLimitExceeded") {
-      return "quota";
-    }
+  classifyFailure(): "quota" | "failed" {
     return "failed";
   },
 };

@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are 0.x until 1.0, and a minor version may break. Breaking means a change to the `delegate` or `usage` tool schemas, config `version: 1` and its keys, the lane keys in tier entries, or the CLI commands and flags.
 
+## [Unreleased]
+
+### Fixed
+
+- A Codex worker that runs out of quota now reroutes to another subscription instead of failing, and a Claude worker no longer relies on its live rate-limit notice to do so: both ACP adapters report it as ACP's Quota exceeded error (`-32003`), which schmear did not recognise.
+- Grok's plan no longer goes missing from `schmear init` when Grok is slow to start.
+
+### Changed
+
+- The ACP adapters are `@agentclientprotocol/claude-agent-acp` 0.118.1 and `@agentclientprotocol/codex-acp` 2.16.1.
+
 ## [0.11.3] - 2026-12-20
 
 ### Added
