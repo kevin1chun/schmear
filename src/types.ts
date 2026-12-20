@@ -92,6 +92,7 @@ export interface UsageReading {
   warnings: string[];
   source?: string; // the step that produced the reading, when an agent has several
   email?: string; // the login's account email, when the adapter knows it
+  plan?: string; // the login's plan as its provider names it ("Max 5x", "Plus"), when the adapter knows it
   login?: string; // a credit pool's: the instance it runs under (`creditLogin`)
   owner?: string; // a credit pool's: that instance when its login email is the pool's owner email
 }
@@ -208,7 +209,7 @@ export type WorkerRun = WorkerOutcome & {
 export interface AgentAdapter {
   id: AgentId;
   isClient(clientName: string): boolean;
-  // error: why detection failed, printed by init; plan, email: the subscription tier and login email, when the CLI reports them
+  // error: why detection failed, printed by init; plan, email: the plan (display name) and login email, when the CLI reports them
   // home: the env var that points the CLI at a separate login (an account), any other vars that login needs
   // (extraEnv), and the args that sign in to it;
   // absent: the agent supports only its default login

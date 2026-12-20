@@ -448,7 +448,7 @@ describe("renderQuotas", () => {
             {
               account: "default",
               email: "me@example.com",
-              plan: "max_20x",
+              plan: "Max 20x",
               planCreditsUsd: 200,
               creditsHint: true,
               warnings: [],
@@ -463,7 +463,7 @@ describe("renderQuotas", () => {
             },
             {
               account: "work",
-              plan: "max_5x",
+              plan: "Max 5x",
               planCreditsUsd: 100,
               warnings: [],
               pools: [{ id: "claude@work", label: "All models", windows: [short(1), period(1, null)] }],
@@ -475,10 +475,10 @@ describe("renderQuotas", () => {
     };
     const expected = [
       "Claude",
-      "● default  me@example.com  max_20x          $200 API credits / month · schmear credits",
+      "● default  me@example.com  Max 20x          $200 API credits / month · schmear credits",
       "  All models 5h  ████████████ 100%  pace 0.72 · ok",
       "  All models 7d  ██████░░░░░░  50%  resets Thu 14:00",
-      "● work                     max_5x           $100 API credits / month",
+      "● work                     Max 5x           $100 API credits / month",
       "  All models 5h  ████████████ 100%",
       "  All models 7d  ████████████ 100%",
     ].join("\n");
@@ -522,7 +522,7 @@ describe("renderQuotas", () => {
   it("names the account in the credits hint on every Max account without a pool", () => {
     const account = (name: string, planCreditsUsd: number, creditsHint: boolean) => ({
       account: name,
-      plan: "max_5x",
+      plan: "Max 5x",
       planCreditsUsd,
       ...(creditsHint ? { creditsHint } : {}),
       warnings: [],
@@ -542,9 +542,9 @@ describe("renderQuotas", () => {
       renderQuotas(rows, { color: false, width: 100 }),
       [
         "Claude",
-        "● default  max_5x                       $100 API credits / month · schmear credits",
-        "● k1c      max_5x                       $100 API credits / month · schmear credits k1c",
-        "● work     max_5x                       $100 API credits / month",
+        "● default  Max 5x                       $100 API credits / month · schmear credits",
+        "● k1c      Max 5x                       $100 API credits / month · schmear credits k1c",
+        "● work     Max 5x                       $100 API credits / month",
       ].join("\n"),
     );
   });

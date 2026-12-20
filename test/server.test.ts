@@ -606,6 +606,7 @@ describe("createServer", () => {
               agent: "grok",
               source: "grok.com",
               email: "me@example.com",
+              plan: "Max 5x",
               pools: [
                 {
                   id: "grok",
@@ -652,6 +653,7 @@ describe("createServer", () => {
                 "## grok@default",
                 "source: grok.com",
                 "email: me@example.com",
+                "plan: Max 5x",
                 `pool grok@default: period 30d 25% left, resets ${new Date(hours(360)).toISOString()} | pace 0.46 | ok`,
               ].join("\n"),
               "",

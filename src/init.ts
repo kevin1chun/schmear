@@ -135,7 +135,7 @@ type Found = Awaited<ReturnType<AgentAdapter["find"]>>;
 function subscriptionLabel(id: string, found?: Found): string {
   if (!found) return id;
   if ("error" in found) return `${id}  not signed in`;
-  const who = [found.email, found.plan && planName(found.plan)].filter(Boolean).join(" · ");
+  const who = [found.email, found.plan].filter(Boolean).join(" · ");
   return who ? `${id}  ${who}` : id;
 }
 
@@ -591,9 +591,8 @@ export async function init(
         : [`Claude · ${account}  $${usd} / month`];
     });
     const chatgptRows = consentedAccounts(config, plans, "codex").flatMap(({ account, plan }) => {
-      const tier = plan?.trim().toLowerCase();
-      if (tier === "pro") return [`ChatGPT Pro · ${account}  $100, $200 or $500 / month by Pro tier`];
-      if (tier === "business" || tier === "team") {
+      if (plan === "Pro") return [`ChatGPT Pro · ${account}  $100, $200 or $500 / month by Pro tier`];
+      if (plan === "Business" || plan === "Team") {
         return [`ChatGPT Business · ${account}  $20 or $100 per seat / month, pooled up to $500`];
       }
       return [];
@@ -775,7 +774,7 @@ export async function quotaRows(
       const account = parseInstance(id)?.account ?? id;
       const reading = readings.get(id);
       if (!reading) return { account, notUsed: true, warnings: [], pools: [] };
-      const plan = plans.get(id);
+      const plan = reading.plan ?? plans.get(id);
       const planCreditsUsd = agent === "claude" ? planCredits(plan) : undefined;
       const owned = creditsOf(creditReadings, agent, account);
       const creditsHint = planCreditsUsd !== undefined && owned.length === 0;
@@ -783,7 +782,7 @@ export async function quotaRows(
       return {
         ...quotaAccount(account, markOut(reading), owned),
         ...(email !== undefined ? { email } : {}),
-        ...(plan !== undefined ? { plan: planName(plan) } : {}),
+        ...(plan !== undefined ? { plan } : {}),
         ...(planCreditsUsd !== undefined ? { planCreditsUsd } : {}),
         ...(creditsHint ? { creditsHint: true } : {}),
       };
@@ -949,16 +948,11 @@ async function unregisterJson(path: string, container: string[]): Promise<boolea
   return true;
 }
 
-// planTier as `claude auth status --json` prints it: display name and monthly API credits included (docs/research/api-credits.md).
-const PLANS: Record<string, { name: string; creditsUsd: number }> = {
-  max_5x: { name: "Max 5x", creditsUsd: 100 },
-  max_20x: { name: "Max 20x", creditsUsd: 200 },
-};
-
-const planName = (plan: string): string => (Object.hasOwn(PLANS, plan) ? PLANS[plan].name : plan);
+// Monthly API credits included with a Claude plan, by display name (docs/research/api-credits.md).
+const PLAN_CREDITS_USD: Record<string, number> = { "Max 5x": 100, "Max 20x": 200 };
 
 const planCredits = (plan?: string): number | undefined =>
-  plan !== undefined && Object.hasOwn(PLANS, plan) ? PLANS[plan].creditsUsd : undefined;
+  plan !== undefined && Object.hasOwn(PLAN_CREDITS_USD, plan) ? PLAN_CREDITS_USD[plan] : undefined;
 
 /** Consented accounts of `agent` with their detected plan, the default account first. */
 const consentedAccounts = (config: Config, plans: ReadonlyMap<string, string>, agent: AgentId) =>
@@ -1012,7 +1006,7 @@ function reconcileCredits(
     if (grantUsd === old && email === pool.email) continue;
     if (grantUsd !== old) {
       const was = old === undefined ? "none" : `$${old}`;
-      const now = grantUsd === undefined ? `none (${planName(plan as string)})` : `$${grantUsd}`;
+      const now = grantUsd === undefined ? `none (${plan})` : `$${grantUsd}`;
       io.log("ok", `${id} grant ${was} → ${now}`);
     }
     next[id] = { ...rest, email, ...(grantUsd === undefined ? {} : { grantUsd }) };
@@ -1720,7 +1714,7 @@ async function runCreditsWizard(
           ? [
               {
                 value: `claude@${account}`,
-                label: `claude@${account} · ${planName(plan as string)} · $${planCredits(plan)} / month`,
+                label: `claude@${account} · ${plan} · $${planCredits(plan)} / month`,
                 owner: { agent: "claude" as const, account, plan, email },
               },
             ]

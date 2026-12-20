@@ -102,7 +102,7 @@ const writeEntry = (entry) => {
 };
 const a = args.join(" ");
 if (a === "--version") console.log("2.1.330 (Claude Code)");
-else if (a === "auth status --json") console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", planTier: "max_5x" }));
+else if (a === "auth status --json") console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", planTier: "Max 5x" }));
 else if (a === "mcp get schmear") {
   const shadow = ${JSON.stringify(claudeShadow)};
   if (fs.existsSync(shadow)) {
@@ -1371,7 +1371,7 @@ describe("init", () => {
           /claude@nope is not a consented account/,
         );
         await assert.rejects(
-          runCredits([], noFetch, plans("pro"), "default"),
+          runCredits([], noFetch, plans("Pro"), "default"),
           /claude@default's plan includes no API credits/,
         );
         await assert.rejects(
@@ -1429,7 +1429,7 @@ describe("init", () => {
         find: async (_bin: string, env?: Record<string, string>) =>
           env
             ? { version: "2.1.330", email: "k1c@x.com", plan: k1c }
-            : { version: "2.1.330", email: "me@x.com", plan: "max_5x" },
+            : { version: "2.1.330", email: "me@x.com", plan: "Max 5x" },
       },
     });
 
@@ -1439,7 +1439,7 @@ describe("init", () => {
         const { out } = await runCredits(
           ["claude@k1c", MEMBER_KEY, "yes", "done"],
           noFetch,
-          logins("max_20x"),
+          logins("Max 20x"),
         );
         assert.match(out, /Added claude-credits@k1c\. It runs under claude@k1c \(/);
         assert.deepEqual(json(configJson).credits["claude-credits@k1c"], {
@@ -1474,7 +1474,7 @@ describe("init", () => {
             },
           };
         });
-        const first = (await runInit(true, [], cliPath, logins("max_20x"))).out;
+        const first = (await runInit(true, [], cliPath, logins("Max 20x"))).out;
         assert.match(first, /✓ claude-credits@k1c owner k1c@x\.com/);
         assert.doesNotMatch(first, /claude-credits@k1c grant/);
         assert.match(
@@ -1493,8 +1493,8 @@ describe("init", () => {
         assert.deepEqual(credits["claude-credits@default"], unowned);
         assert.equal(credits["claude-credits@old"].grantUsd, 100);
 
-        const pro = (await runInit(true, [], cliPath, logins("pro"))).out;
-        assert.match(pro, /✓ claude-credits@k1c grant \$200 → none \(pro\)/);
+        const pro = (await runInit(true, [], cliPath, logins("Pro"))).out;
+        assert.match(pro, /✓ claude-credits@k1c grant \$200 → none \(Pro\)/);
         assert.doesNotMatch(pro, /✓ claude-credits@k1c owner|claude-credits@old grant/);
         assert.deepEqual(json(configJson).credits["claude-credits@k1c"], {
           org: ORG_MEMBER,
@@ -1505,7 +1505,7 @@ describe("init", () => {
 
         const before = readFileSync(configJson, "utf8");
         assert.doesNotMatch(
-          (await runInit(true, [], cliPath, logins("pro"))).out,
+          (await runInit(true, [], cliPath, logins("Pro"))).out,
           /✓ claude-credits@\S+ (owner|grant)/,
         );
         assert.equal(readFileSync(configJson, "utf8"), before);
@@ -1643,7 +1643,7 @@ describe("init", () => {
             false,
             ["claude@default, codex@default, agy@default", "later"],
             cliPath,
-            withCodexPlan(" Pro "),
+            withCodexPlan("Pro"),
           );
           assert.match(
             out,
@@ -1657,7 +1657,7 @@ describe("init", () => {
 
       it("lists a team Codex account alone without the Claude select", async () => {
         await keepConfig(async () => {
-          const { questions, out } = await runInit(false, ["codex@default"], cliPath, withCodexPlan("team"));
+          const { questions, out } = await runInit(false, ["codex@default"], cliPath, withCodexPlan("Team"));
           assert.match(
             out,
             new RegExp(
@@ -1702,7 +1702,7 @@ describe("init", () => {
 
       it("shows no row for a plan without credits or an unticked Antigravity", async () => {
         await keepConfig(async () => {
-          const { out } = await runInit(false, ["codex@default"], cliPath, withCodexPlan("plus"));
+          const { out } = await runInit(false, ["codex@default"], cliPath, withCodexPlan("Plus"));
           assert.doesNotMatch(out, /API credits\n|ChatGPT|Google AI/);
         });
       });
@@ -1717,7 +1717,7 @@ describe("init", () => {
         ...adapters,
         claude: {
           ...adapters.claude,
-          find: async () => ({ version: "2.1.330", email: "me@x.com", plan: "pro" }),
+          find: async () => ({ version: "2.1.330", email: "me@x.com", plan: "Pro" }),
         },
       };
       const pro = await runInit(false, [""], cliPath, proAdapters);
@@ -2566,7 +2566,7 @@ describe("init", () => {
     const claudeWith = (
       accountEmail: string | ((dir: string) => string) | undefined,
       usageError?: string,
-      plan = "pro",
+      plan = "Pro",
     ) =>
       ({
         ...adapters,
@@ -2582,7 +2582,7 @@ describe("init", () => {
                       typeof accountEmail === "function" ? accountEmail(env.CLAUDE_CONFIG_DIR) : accountEmail,
                     plan,
                   }
-              : { version: "2.1.330", email: mine, plan: "max_5x" },
+              : { version: "2.1.330", email: mine, plan: "Max 5x" },
           readUsage: async (_bin: string, env?: Record<string, string>): Promise<AgentReading> => ({
             agent: "claude",
             fetchedAt: Date.now(),
@@ -2683,8 +2683,8 @@ describe("init", () => {
           /Linking claude@work: first sign in to the account you're linking at claude\.ai in your browser/,
         );
         assert.match(out, /Opening Claude's sign-in…/);
-        assert.match(out, /Added claude@work {2}work@x\.com · pro/);
-        assert.match(out, /● work\s+work@x\.com\s+pro\n\s+All models\s+[█░]+\s+50%\s+7d/);
+        assert.match(out, /Added claude@work {2}work@x\.com · Pro/);
+        assert.match(out, /● work\s+work@x\.com\s+Pro\n\s+All models\s+[█░]+\s+50%\s+7d/);
         assert.match(out, /● default\s+me@x\.com\s+Max 5x\s+\$100 API credits \/ month · schmear credits/);
         assert.doesNotMatch(out, /● work.*API credits/);
       });
@@ -2695,7 +2695,7 @@ describe("init", () => {
         try {
           const { asked, out } = await menuInit(
             ["claude", "continue", "done"],
-            claudeWith("work@x.com", undefined, "max_20x"),
+            claudeWith("work@x.com", undefined, "Max 20x"),
             0,
             ["work", "yes"],
             [MEMBER_KEY],
@@ -2869,7 +2869,7 @@ describe("init", () => {
           );
         }
         assert.ok(labels[0]?.includes("claude@default  me@x.com · Max 5x"));
-        assert.ok(labels[0]?.includes("claude@work  w@x.com · pro"));
+        assert.ok(labels[0]?.includes("claude@work  w@x.com · Pro"));
         assert.ok(labels[1]?.includes("claude@work  not signed in"));
       });
     });
@@ -3344,7 +3344,7 @@ describe("renderQuotas and wrap", () => {
         accounts: [
           {
             account: "default",
-            plan: "max_20x",
+            plan: "Max 20x",
             planCreditsUsd: 200,
             creditsHint: true,
             warnings: [],
@@ -3366,7 +3366,7 @@ describe("renderQuotas and wrap", () => {
           },
           {
             account: "k1c",
-            plan: "max_20x",
+            plan: "Max 20x",
             planCreditsUsd: 200,
             warnings: [],
             pools: [
@@ -3420,11 +3420,11 @@ describe("renderQuotas and wrap", () => {
   it("renders nested quotas with colour off at width 100, matching colour on once VT codes are stripped", () => {
     const expected = [
       "Claude",
-      "● default  max_20x                          $200 API credits / month · schmear credits",
+      "● default  Max 20x                          $200 API credits / month · schmear credits",
       "  All models 5h  ████████████ 100%",
       "  All models 7d  ██░░░░░░░░░░  16%  resets Thu 14:00",
       "  Fable          ████░░░░░░░░  32%  7d · resets Thu 14:00",
-      "● k1c      max_20x                          $200 API credits / month",
+      "● k1c      Max 20x                          $200 API credits / month",
       "  All models 5h  ████████████ 100%",
       "  All models 7d  ████████████ 100%",
       "",
@@ -3455,12 +3455,12 @@ describe("renderQuotas and wrap", () => {
       narrow,
       [
         "Claude",
-        "● default  max_20x",
+        "● default  Max 20x",
         "  $200 API credits / month · schmear credits",
         "  All models 5h  100%",
         "  All models 7d   16%  resets Thu 14:00",
         "  Fable           32%  7d · resets Thu 14:00",
-        "● k1c      max_20x",
+        "● k1c      Max 20x",
         "  $200 API credits / month",
         "  All models 5h  100%",
         "  All models 7d  100%",
@@ -3488,7 +3488,7 @@ describe("renderQuotas and wrap", () => {
             accounts: [
               {
                 account: "default",
-                plan: "max_20x",
+                plan: "Max 20x",
                 planCreditsUsd: 200,
                 warnings: [],
                 pools: [
@@ -3511,7 +3511,7 @@ describe("renderQuotas and wrap", () => {
       out,
       [
         "Claude",
-        "● default  max_20x                                            $200 API credits / month",
+        "● default  Max 20x                                            $200 API credits / month",
         "  API credits  █████████░░░  75%  $150 of $200 left · expires Nov 26",
       ].join("\n"),
     );

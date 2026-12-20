@@ -163,6 +163,7 @@ export interface Snapshot {
     skipped?: string;
     source?: string;
     email?: string;
+    plan?: string;
     login?: string;
     owner?: string; // a credit pool's: its login, when that login's email is the pool's owner email
     fetchedAt?: number;
@@ -227,6 +228,7 @@ function snapshotReading(
     ...(reading.error !== undefined ? { skipped: reading.error } : {}),
     ...(reading.source !== undefined ? { source: reading.source } : {}),
     ...(reading.email !== undefined ? { email: reading.email } : {}),
+    ...(reading.plan !== undefined ? { plan: reading.plan } : {}),
     ...(reading.login !== undefined ? { login: reading.login } : {}),
     ...(reading.owner !== undefined ? { owner: reading.owner } : {}),
     fetchedAt: reading.fetchedAt,
@@ -362,6 +364,9 @@ function formatReading(reading: SnapshotReading): string[] {
   }
   if (reading.email !== undefined) {
     lines.push(`email: ${reading.email}`);
+  }
+  if (reading.plan !== undefined) {
+    lines.push(`plan: ${reading.plan}`);
   }
   if (reading.skipped !== undefined) {
     lines.push(`skipped: ${reading.skipped}`);
