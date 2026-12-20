@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, mock } from "node:test";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   AGY_USAGE_TIMEOUT_MS,
   type AgyAppDeps,
+  agyAdapter,
   findAgyAppServers,
   parseAgyGroups,
   parseAgyUsage,
@@ -326,6 +327,50 @@ describe("readAgyUsage", () => {
         mock.timers.reset();
       }
     });
+  });
+});
+
+describe("agy login email", () => {
+  const LOG_LINES = [
+    "I1219 server_oauth.go:101] applyAuthResult: email=old@example.com, authMethod=oauth",
+    "I1219 other.go:1] unrelated",
+    "I1219 server_oauth.go:101] applyAuthResult: email=new@example.com, authMethod=oauth",
+    "I1219 other.go:1] trailing",
+  ];
+
+  function withHome<T>(log: string | undefined, fn: (home: string) => Promise<T>): Promise<T> {
+    const home = mkdtempSync(join(tmpdir(), "schmear-agy-home-"));
+    if (log !== undefined) {
+      mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+      writeFileSync(join(home, ".gemini", "antigravity-cli", "cli.log"), log, "utf8");
+    }
+    return fn(home).finally(() => rmSync(home, { recursive: true, force: true }));
+  }
+
+  it("readAgyUsage and find carry the last logged email from the overlay HOME", async () => {
+    await withHome(`${LOG_LINES.join("\n")}\n`, async (home) => {
+      const prev = process.env.FAKE_AGY_OUT;
+      process.env.FAKE_AGY_OUT = fixturePath("agy-usage.json");
+      try {
+        const usage = await readAgyUsage(FAKE_AGY, undefined, { HOME: home });
+        assert.equal(usage.error, undefined);
+        assert.equal(usage.email, "new@example.com");
+      } finally {
+        if (prev === undefined) delete process.env.FAKE_AGY_OUT;
+        else process.env.FAKE_AGY_OUT = prev;
+      }
+      const found = await agyAdapter.find(FAKE_AGY, { HOME: home });
+      assert.deepEqual(found, { version: "1.5.14", email: "new@example.com" });
+    });
+  });
+
+  it("omits email when the log is missing or has no auth line", async () => {
+    for (const log of [undefined, "I1219 other.go:1] unrelated\n"]) {
+      await withHome(log, async (home) => {
+        const found = await agyAdapter.find(FAKE_AGY, { HOME: home });
+        assert.deepEqual(found, { version: "1.5.14" });
+      });
+    }
   });
 });
 

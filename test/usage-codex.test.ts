@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   type CodexDeps,
+  codexAdapter,
   parseCodexUsage,
   parseCodexWham,
   readCodex,
@@ -215,6 +216,42 @@ describe("readCodexUsage", () => {
         initialized: true,
         args: ["-s", "read-only", "-a", "never", "app-server"],
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("codexAdapter.find", () => {
+  it("carries the id_token email from the overlay's auth.json", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "schmear-codex-find-email-"));
+    try {
+      const scriptFile = join(dir, "script.json");
+      writeFileSync(
+        scriptFile,
+        JSON.stringify({
+          rateLimits: fixture("codex-monthly"),
+          pidFile: join(dir, "pid"),
+          readFile: join(dir, "read.json"),
+        } satisfies FakeAppServerScript),
+        "utf8",
+      );
+      const bin = join(dir, "codex");
+      const server = fileURLToPath(new URL("./fake-app-server.ts", import.meta.url));
+      writeFileSync(
+        bin,
+        `#!/bin/sh\n[ "$1" = "--version" ] && echo "codex-cli 0.147.0" && exit 0\nexec "${process.execPath}" "${server}" "$(cat "${scriptFile}")" "$@"\n`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+      writeFileSync(
+        join(dir, "auth.json"),
+        JSON.stringify({ tokens: { id_token: makeJwt({ email: "me@example.com" }) } }),
+        "utf8",
+      );
+      const found = await codexAdapter.find(bin, { CODEX_HOME: dir });
+      assert.ok("version" in found);
+      assert.equal(found.email, "me@example.com");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -832,7 +869,7 @@ describe("readCodex", () => {
     throw new Error("rpc down");
   };
 
-  it("returns the RPC reading with source: rpc and never reads credentials or fetches", async () => {
+  it("returns the RPC reading with source: rpc and never fetches", async () => {
     let reads = 0;
     let fetches = 0;
     const r = await readCodex(
@@ -852,8 +889,48 @@ describe("readCodex", () => {
     assert.equal(r.source, "rpc");
     assert.equal(r.error, undefined);
     assert.equal(r.pools.length, 1);
-    assert.equal(reads, 0);
+    assert.equal(r.email, undefined);
+    assert.equal(reads, 1);
     assert.equal(fetches, 0);
+  });
+
+  it("carries the id_token email from auth.json on every source and omits it when absent or on error", async () => {
+    const withIdToken = (email: unknown): string =>
+      JSON.stringify({
+        tokens: { access_token: "a", refresh_token: "r", id_token: makeJwt({ email }) },
+        last_refresh: new Date().toISOString(),
+      });
+    await withCodexHome(withIdToken("me@example.com"), async (dir) => {
+      const rpc = await readCodex("codex", makeDeps({ rpc: async () => fixture("codex-monthly") }), {
+        CODEX_HOME: dir,
+      });
+      assert.equal(rpc.email, "me@example.com");
+      const oauth = await readCodex(
+        "codex",
+        makeDeps({ rpc: rpcDown, fetch: (async () => jsonResponse(whamPayload())) as typeof fetch }),
+        { CODEX_HOME: dir },
+      );
+      assert.equal(oauth.source, "oauth");
+      assert.equal(oauth.email, "me@example.com");
+      const failed = await readCodex("codex", makeDeps({ rpc: rpcDown }), { CODEX_HOME: dir });
+      assert.ok(failed.error);
+      assert.equal(failed.email, undefined);
+    });
+    for (const email of [undefined, "", 7]) {
+      await withCodexHome(withIdToken(email), async (dir) => {
+        const r = await readCodex("codex", makeDeps({ rpc: async () => fixture("codex-monthly") }), {
+          CODEX_HOME: dir,
+        });
+        assert.equal(r.email, undefined);
+      });
+    }
+    await withCodexHome("not json", async (dir) => {
+      const r = await readCodex("codex", makeDeps({ rpc: async () => fixture("codex-monthly") }), {
+        CODEX_HOME: dir,
+      });
+      assert.equal(r.email, undefined);
+      assert.equal(r.error, undefined);
+    });
   });
 
   it("after an RPC failure uses PAT first, falls through on PAT 401 to OAuth, and stops on PAT 500", async () => {

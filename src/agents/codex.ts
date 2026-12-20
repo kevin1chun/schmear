@@ -470,6 +470,18 @@ function decodeJwtPayload(token: string, requireNonEmptyParts: boolean): Record<
   }
 }
 
+/** The login email in auth.json's id_token; reads no other field, so no token text escapes. */
+async function readCodexEmail(env: NodeJS.ProcessEnv, deps: CodexDeps): Promise<string | undefined> {
+  const auth = await readAuthJson(env, deps, 0);
+  const tokens = "ok" in auth ? auth.ok.tokens : undefined;
+  if (!isPlainRecord(tokens)) {
+    return undefined;
+  }
+  const idToken = nonEmptyString(tokens.id_token) ?? nonEmptyString(tokens.idToken);
+  const payload = idToken ? decodeJwtPayload(idToken, false) : undefined;
+  return nonEmptyTrimmed(payload?.email);
+}
+
 function jwtAccountId(idToken: string | undefined, accessToken: string): string | undefined {
   for (const token of [idToken, accessToken]) {
     if (!token) {
@@ -757,10 +769,21 @@ export const codexDeps: CodexDeps = {
   cliVersion: cachedCodexVersion,
 };
 
-/** CLI RPC first; on failure PAT, then OAuth (PAT 401 falls through to OAuth). Never throws. */
+/** The pools reading plus the login email from auth.json. Never throws. */
 export async function readCodex(
   bin: string,
   deps: CodexDeps = codexDeps,
+  env?: Record<string, string>,
+): Promise<AgentReading> {
+  const reading = await readCodexPools(bin, deps, env);
+  const email = reading.error ? undefined : await readCodexEmail({ ...process.env, ...env }, deps);
+  return email ? { ...reading, email } : reading;
+}
+
+/** CLI RPC first; on failure PAT, then OAuth (PAT 401 falls through to OAuth). Never throws. */
+async function readCodexPools(
+  bin: string,
+  deps: CodexDeps,
   env?: Record<string, string>,
 ): Promise<AgentReading> {
   let rpcReading: AgentReading;
@@ -820,7 +843,7 @@ export const codexAdapter: AgentAdapter = {
   async find(
     bin: string,
     env?: Record<string, string>,
-  ): Promise<{ version: string; plan?: string } | { error: string }> {
+  ): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
     let version: string;
     let raw: unknown;
     try {
@@ -834,7 +857,11 @@ export const codexAdapter: AgentAdapter = {
       return { error: "Codex rate-limit reply has no rateLimits" };
     }
     const planError = codexPlanError(limits.planType);
-    return planError ? { error: planError } : { version, plan: String(limits.planType) };
+    if (planError) {
+      return { error: planError };
+    }
+    const email = await readCodexEmail({ ...process.env, ...env }, codexDeps);
+    return { version, plan: String(limits.planType), ...(email ? { email } : {}) };
   },
 
   readUsage(bin: string, env?: Record<string, string>): Promise<AgentReading> {

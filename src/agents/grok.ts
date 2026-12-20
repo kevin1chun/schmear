@@ -39,6 +39,7 @@ export interface GrokToken {
 }
 export interface GrokDeps {
   readToken(env?: Record<string, string>): Promise<GrokToken | null>;
+  readEmail(env?: Record<string, string>): Promise<string | undefined>;
   fetch: typeof fetch;
 }
 
@@ -280,8 +281,8 @@ function expiryMs(value: unknown): number | undefined {
 export const grokHome = (env?: Record<string, string>): string =>
   env?.GROK_HOME || process.env.GROK_HOME || join(homedir(), ".grok");
 
-/** The grok CLI's login token, read in memory per check; never logged, persisted or put in an error. */
-async function readGrokToken(env?: Record<string, string>): Promise<GrokToken | null> {
+/** The login entry of grok's auth.json, read in memory per check; its `key` is a token, never logged, persisted or put in an error. */
+async function readGrokEntry(env?: Record<string, string>): Promise<Record<string, unknown> | null> {
   const path = join(grokHome(env), "auth.json");
   let text: string;
   try {
@@ -309,13 +310,28 @@ async function readGrokToken(env?: Record<string, string>): Promise<GrokToken | 
   for (const scope of scopes) {
     const entry = auth[scope];
     if (isRecord(entry) && typeof entry.key === "string" && entry.key !== "") {
-      return { token: entry.key, expiresAt: expiryMs(entry.expires_at) };
+      return entry;
     }
   }
   return null;
 }
 
-export const grokDeps: GrokDeps = { readToken: readGrokToken, fetch };
+async function readGrokToken(env?: Record<string, string>): Promise<GrokToken | null> {
+  const entry = await readGrokEntry(env);
+  return entry === null ? null : { token: entry.key as string, expiresAt: expiryMs(entry.expires_at) };
+}
+
+/** The login's email from the same entry as the token; undefined when there is no readable one. */
+async function readGrokEmail(env?: Record<string, string>): Promise<string | undefined> {
+  try {
+    const email = (await readGrokEntry(env))?.email;
+    return typeof email === "string" && email !== "" ? email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const grokDeps: GrokDeps = { readToken: readGrokToken, readEmail: readGrokEmail, fetch };
 
 /** Spec 8.3: ACP `_x.ai/billing`, the CLI proxy on JSON-RPC `-32601`, and the grok.com retry for unknown usage. Never throws. */
 export async function readGrokUsage(
@@ -401,10 +417,12 @@ export async function readGrokUsage(
       usedPercent = proto.usedPercent;
       source = "grok.com";
     }
+    const email = await deps.readEmail(env);
     return {
       agent: "grok",
       fetchedAt,
       source,
+      ...(email === undefined ? {} : { email }),
       pools: [
         {
           id: "grok",
@@ -429,13 +447,17 @@ export const grokAdapter: AgentAdapter = {
     return clientName.startsWith("grok-shell-");
   },
 
-  async find(bin: string, env?: Record<string, string>): Promise<{ version: string } | { error: string }> {
+  async find(
+    bin: string,
+    env?: Record<string, string>,
+  ): Promise<{ version: string; email?: string } | { error: string }> {
     try {
-      const [version] = await Promise.all([
+      const [version, , email] = await Promise.all([
         versionLine(bin, workerEnv(env)),
         withGrokAcp(bin, DETECT_TIMEOUT_MS, async () => {}, env),
+        readGrokEmail(env),
       ]);
-      return { version };
+      return { version, ...(email === undefined ? {} : { email }) };
     } catch (err) {
       return { error: errorMessage(err) };
     }

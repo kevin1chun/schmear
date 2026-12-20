@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are 0.x until 1.0, and a minor version may break. Breaking means a change to the `delegate` or `usage` tool schemas, config `version: 1` and its keys, the lane keys in tier entries, or the CLI commands and flags.
 
+## [Unreleased]
+
+### Fixed
+
+- Codex, Grok and Antigravity accounts now report their login email, so a second sign-in to the same login is refused and `@default` folds into the labeled account on its login, as for Claude.
+
 ## [0.11.1] - 2026-12-19
 
 ### Fixed

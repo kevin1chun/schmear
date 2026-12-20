@@ -280,6 +280,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   function stub(
     routes: Record<string, () => Response>,
     token: GrokToken | null = { token: TOKEN, expiresAt: NOW + HOUR },
+    email?: string,
   ) {
     const calls: Call[] = [];
     let tokenReads = 0;
@@ -288,6 +289,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         tokenReads++;
         return token;
       },
+      readEmail: async () => email,
       fetch: async (input, init = {}) => {
         const url = String(input);
         calls.push({ url, init });
@@ -328,6 +330,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     ]);
     assert.equal(s.calls.length, 0);
     assert.equal(s.tokenReads(), 0);
+  });
+
+  it("carries the login email on a successful reading", async () => {
+    const reading = await readGrokUsage(acpPercent, stub({}, null, "me@example.com").deps);
+    assert.equal(reading.email, "me@example.com");
+    assert.equal("email" in (await readGrokUsage(acpPercent, stub({}).deps)), false);
   });
 
   it("adopts a grok.com wire percent with the ACP period", async () => {
@@ -503,6 +511,37 @@ describe("default Grok token reader", () => {
     } finally {
       process.env.HOME = prevHome;
       rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the email of the entry the token comes from, and none when absent or unreadable", async () => {
+    write(
+      JSON.stringify({
+        "https://accounts.x.ai/sign-in": { key: "legacy-test-token", email: "legacy@example.com" },
+        "https://auth.x.ai::client-id": { key: TOKEN, email: "me@example.com" },
+      }),
+    );
+    assert.equal(await grokDeps.readEmail(), "me@example.com");
+    write(JSON.stringify({ "https://auth.x.ai::client-id": { key: TOKEN } }));
+    assert.equal(await grokDeps.readEmail(), undefined);
+    write(JSON.stringify({ "https://auth.x.ai::client-id": { key: TOKEN, email: 7 } }));
+    assert.equal(await grokDeps.readEmail(), undefined);
+    write(`{"https://auth.x.ai::client-id": {"key": "${TOKEN}"`);
+    assert.equal(await grokDeps.readEmail(), undefined);
+    rmSync(join(home, "auth.json"), { force: true });
+    assert.equal(await grokDeps.readEmail(), undefined);
+  });
+
+  it("reads the email from an overlaid GROK_HOME", async () => {
+    const overlay = mkdtempSync(join(tmpdir(), "schmear-grok-overlay-"));
+    try {
+      writeFileSync(
+        join(overlay, "auth.json"),
+        JSON.stringify({ "https://auth.x.ai::id": { key: TOKEN, email: "overlay@example.com" } }),
+      );
+      assert.equal(await grokDeps.readEmail({ GROK_HOME: overlay }), "overlay@example.com");
+    } finally {
+      rmSync(overlay, { recursive: true, force: true });
     }
   });
 

@@ -631,33 +631,36 @@ describe("codexAdapter", () => {
   it("finds codex only with a subscription planType and names the reason when failing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "schmear-codex-find-"));
     try {
-      await withEnv({ PATH: dir, OPENAI_API_KEY: "strip-me", CODEX_API_KEY: "strip-me" }, async () => {
-        const binPath = writeFakeCodex(dir, { planType: "plus" });
-        assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "plus" });
+      await withEnv(
+        { PATH: dir, CODEX_HOME: dir, OPENAI_API_KEY: "strip-me", CODEX_API_KEY: "strip-me" },
+        async () => {
+          const binPath = writeFakeCodex(dir, { planType: "plus" });
+          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "plus" });
 
-        writeFakeCodex(dir, { planType: "free" });
-        assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "free" });
+          writeFakeCodex(dir, { planType: "free" });
+          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "free" });
 
-        writeFakeCodex(dir, { planType: "Pro" });
-        assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "Pro" });
+          writeFakeCodex(dir, { planType: "Pro" });
+          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "Pro" });
 
-        const error = async () => {
-          const found = await codexAdapter.find(binPath);
-          assert.ok("error" in found);
-          return found.error;
-        };
-        writeFakeCodex(dir, { fail: true });
-        assert.match(await error(), /--version/);
+          const error = async () => {
+            const found = await codexAdapter.find(binPath);
+            assert.ok("error" in found);
+            return found.error;
+          };
+          writeFakeCodex(dir, { fail: true });
+          assert.match(await error(), /--version/);
 
-        writeFakeCodex(dir, { rpcFail: true });
-        assert.match(await error(), /codex app-server exited before answering/);
+          writeFakeCodex(dir, { rpcFail: true });
+          assert.match(await error(), /codex app-server exited before answering/);
 
-        writeFakeCodex(dir, { rpcError: "not logged in" });
-        assert.match(await error(), /not logged in/);
+          writeFakeCodex(dir, { rpcError: "not logged in" });
+          assert.match(await error(), /not logged in/);
 
-        writeFakeCodex(dir, { rateLimitsResult: {} });
-        assert.equal(await error(), "Codex rate-limit reply has no rateLimits");
-      });
+          writeFakeCodex(dir, { rateLimitsResult: {} });
+          assert.equal(await error(), "Codex rate-limit reply has no rateLimits");
+        },
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -763,7 +766,7 @@ describe("grokAdapter", () => {
   it("finds grok only when initialize succeeds and names the reason otherwise", async () => {
     const dir = mkdtempSync(join(tmpdir(), "schmear-grok-find-"));
     try {
-      await withEnv({ PATH: dir, XAI_API_KEY: "strip-me" }, async () => {
+      await withEnv({ PATH: dir, GROK_HOME: dir, XAI_API_KEY: "strip-me" }, async () => {
         const binPath = writeFakeGrok(dir);
         assert.deepEqual(await grokAdapter.find(binPath), { version: "grok 1.0.77 (50ca579fa996) [stable]" });
         writeFakeGrok(dir, { initError: true });
@@ -965,7 +968,7 @@ describe("agyAdapter", () => {
     try {
       await withEnv({ PATH: dir, GEMINI_API_KEY: "strip-me" }, async () => {
         const binPath = writeFakeAgy(dir);
-        assert.deepEqual(await agyAdapter.find(binPath), { version: "1.5.14" });
+        assert.deepEqual(await agyAdapter.find(binPath, { HOME: dir }), { version: "1.5.14" });
         writeFakeAgy(dir, { fail: true });
         const failed = await agyAdapter.find(binPath);
         assert.ok("error" in failed);

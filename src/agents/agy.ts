@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { workerEnv } from "../acp.ts";
 import { dataDir } from "../state.ts";
@@ -564,6 +564,17 @@ export async function readAgy(
 const agyEnv = (overlay?: Record<string, string>): Record<string, string> =>
   workerEnv({ ...overlay, AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
 
+/** agy has no status command; every run logs the signed-in email to cli.log, so the last such line is the current login. */
+async function readAgyEmail(env: Record<string, string>): Promise<string | undefined> {
+  const log = join(env.HOME || homedir(), ".gemini", "antigravity-cli", "cli.log");
+  try {
+    const matches = [...(await readFile(log, "utf8")).matchAll(/applyAuthResult: email=([^\s,]+)/g)];
+    return matches.at(-1)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 /** Never throws; `timeoutMs` exists so the timeout path is testable. */
 export async function readAgyUsage(
   bin: string,
@@ -619,7 +630,9 @@ export async function readAgyUsage(
   } catch {
     return fail("agy /usage output is not JSON");
   }
-  return parseAgyUsage(raw, Date.now());
+  const reading = parseAgyUsage(raw, Date.now());
+  const email = reading.error ? undefined : await readAgyEmail(env);
+  return email ? { ...reading, email } : reading;
 }
 
 /** A credit lane's launch: its key in this spawn's env, and the mandatory key-mode `authenticate` (R43). agy has no budget stop. */
@@ -649,9 +662,15 @@ export const agyAdapter: AgentAdapter = {
     return clientName === "antigravity-client";
   },
 
-  async find(bin: string, env?: Record<string, string>): Promise<{ version: string } | { error: string }> {
+  async find(
+    bin: string,
+    env?: Record<string, string>,
+  ): Promise<{ version: string; email?: string } | { error: string }> {
+    const spawnEnv = agyEnv(env);
     try {
-      return { version: await versionLine(bin, agyEnv(env)) };
+      const version = await versionLine(bin, spawnEnv);
+      const email = await readAgyEmail(spawnEnv);
+      return { version, ...(email ? { email } : {}) };
     } catch (err) {
       return { error: errorMessage(err) };
     }
