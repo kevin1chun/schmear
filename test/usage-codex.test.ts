@@ -7,7 +7,9 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   type CodexDeps,
+  type CodexUsage,
   codexAdapter,
+  codexPlan,
   parseCodexUsage,
   parseCodexWham,
   readCodex,
@@ -56,6 +58,14 @@ function withCodexHome<T>(authContent: string | undefined, fn: (dir: string) => 
     writeFileSync(join(dir, "auth.json"), authContent, "utf8");
   }
   return fn(dir).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+const CHATGPT = {
+  account: { type: "chatgpt", email: "me@example.com", planType: "plus", workspaceName: null },
+};
+
+function usage(rateLimits: unknown, account: unknown = CHATGPT): CodexUsage {
+  return { account, rateLimits };
 }
 
 function makeDeps(overrides: Partial<CodexDeps> = {}): CodexDeps {
@@ -197,6 +207,7 @@ describe("readCodexUsage", () => {
     try {
       const readFile = join(dir, "read.json");
       const script: FakeAppServerScript = {
+        account: CHATGPT,
         rateLimits: fixture("codex-monthly"),
         pidFile: join(dir, "pid"),
         readFile,
@@ -211,7 +222,7 @@ describe("readCodexUsage", () => {
         "utf8",
       );
       chmodSync(bin, 0o755);
-      assert.deepEqual(await readCodexUsage(bin), script.rateLimits);
+      assert.deepEqual(await readCodexUsage(bin), { account: CHATGPT, rateLimits: script.rateLimits });
       assert.deepEqual(JSON.parse(readFileSync(readFile, "utf8")), {
         initialized: true,
         args: ["-s", "read-only", "-a", "never", "app-server"],
@@ -223,13 +234,14 @@ describe("readCodexUsage", () => {
 });
 
 describe("codexAdapter.find", () => {
-  it("carries the id_token email from the overlay's auth.json", async () => {
+  it("carries the email and display plan from account/read", async () => {
     const dir = mkdtempSync(join(tmpdir(), "schmear-codex-find-email-"));
     try {
       const scriptFile = join(dir, "script.json");
       writeFileSync(
         scriptFile,
         JSON.stringify({
+          account: { account: { type: "chatgpt", email: "me@example.com", planType: "prolite" } },
           rateLimits: fixture("codex-monthly"),
           pidFile: join(dir, "pid"),
           readFile: join(dir, "read.json"),
@@ -244,16 +256,48 @@ describe("codexAdapter.find", () => {
         "utf8",
       );
       chmodSync(bin, 0o755);
-      writeFileSync(
-        join(dir, "auth.json"),
-        JSON.stringify({ tokens: { id_token: makeJwt({ email: "me@example.com" }) } }),
-        "utf8",
-      );
-      const found = await codexAdapter.find(bin, { CODEX_HOME: dir });
-      assert.ok("version" in found);
-      assert.equal(found.email, "me@example.com");
+      assert.deepEqual(await codexAdapter.find(bin), {
+        version: "codex-cli 0.147.0",
+        email: "me@example.com",
+        plan: "Pro Lite",
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("codexPlan", () => {
+  it("names every PlanType, passes other strings through and drops unknown or missing", () => {
+    const cases: [unknown, string | undefined][] = [
+      ["free", "Free"],
+      ["go", "Go"],
+      ["plus", "Plus"],
+      ["pro", "Pro"],
+      ["prolite", "Pro Lite"],
+      ["promax", "Pro Max"],
+      ["team", "Team"],
+      ["business", "Business"],
+      ["self_serve_business_prolite", "Business"],
+      ["self_serve_business_usage_based", "Business"],
+      ["enterprise", "Enterprise"],
+      ["ent26", "Enterprise"],
+      ["enterprise_cbp_automation", "Enterprise"],
+      ["enterprise_cbp_usage_based", "Enterprise"],
+      ["edu", "Edu"],
+      ["edu_plus", "Edu Plus"],
+      ["edu_pro", "Edu Pro"],
+      ["sci", "Science"],
+      ["sci_plus", "Science Plus"],
+      ["galaxy", "galaxy"],
+      ["toString", "toString"],
+      ["unknown", undefined],
+      ["", undefined],
+      [null, undefined],
+      [undefined, undefined],
+    ];
+    for (const [raw, name] of cases) {
+      assert.equal(codexPlan(raw), name, String(raw));
     }
   });
 });
@@ -865,7 +909,7 @@ describe("readCodex", () => {
     tokens: { access_token: "synthetic-oauth", refresh_token: "r", account_id: "acct-oauth" },
     last_refresh: new Date().toISOString(),
   });
-  const rpcDown = async (): Promise<unknown> => {
+  const rpcDown = async (): Promise<CodexUsage> => {
     throw new Error("rpc down");
   };
 
@@ -883,54 +927,61 @@ describe("readCodex", () => {
           fetches += 1;
           return jsonResponse(whamPayload());
         }) as typeof fetch,
-        rpc: async () => fixture("codex-monthly"),
+        rpc: async () => usage(fixture("codex-monthly")),
       }),
     );
     assert.equal(r.source, "rpc");
     assert.equal(r.error, undefined);
     assert.equal(r.pools.length, 1);
-    assert.equal(r.email, undefined);
-    assert.equal(reads, 1);
+    assert.equal(r.email, "me@example.com");
+    assert.equal(r.plan, "Plus");
+    assert.equal(reads, 0);
     assert.equal(fetches, 0);
   });
 
-  it("carries the id_token email from auth.json on every source and omits it when absent or on error", async () => {
-    const withIdToken = (email: unknown): string =>
-      JSON.stringify({
-        tokens: { access_token: "a", refresh_token: "r", id_token: makeJwt({ email }) },
-        last_refresh: new Date().toISOString(),
-      });
-    await withCodexHome(withIdToken("me@example.com"), async (dir) => {
-      const rpc = await readCodex("codex", makeDeps({ rpc: async () => fixture("codex-monthly") }), {
+  it("carries account/read's email and plan whenever the RPC answered, and omits them otherwise", async () => {
+    const oauthAuth = JSON.stringify({
+      tokens: { access_token: "a", refresh_token: "r" },
+      last_refresh: new Date().toISOString(),
+    });
+    await withCodexHome(oauthAuth, async (dir) => {
+      const wham = (async () => jsonResponse(whamPayload())) as typeof fetch;
+      const rpc = await readCodex("codex", makeDeps({ rpc: async () => usage(fixture("codex-monthly")) }), {
         CODEX_HOME: dir,
       });
       assert.equal(rpc.email, "me@example.com");
-      const oauth = await readCodex(
+      assert.equal(rpc.plan, "Plus");
+      const noWindows = await readCodex(
         "codex",
-        makeDeps({ rpc: rpcDown, fetch: (async () => jsonResponse(whamPayload())) as typeof fetch }),
+        makeDeps({ rpc: async () => usage({ rateLimits: {} }), fetch: wham }),
         { CODEX_HOME: dir },
       );
-      assert.equal(oauth.source, "oauth");
-      assert.equal(oauth.email, "me@example.com");
-      const failed = await readCodex("codex", makeDeps({ rpc: rpcDown }), { CODEX_HOME: dir });
+      assert.equal(noWindows.source, "oauth");
+      assert.equal(noWindows.email, "me@example.com");
+      const down = await readCodex("codex", makeDeps({ rpc: rpcDown, fetch: wham }), { CODEX_HOME: dir });
+      assert.equal(down.source, "oauth");
+      assert.equal(down.email, undefined);
+      assert.equal(down.plan, undefined);
+      const failed = await readCodex("codex", makeDeps({ rpc: async () => usage({ rateLimits: {} }) }), {
+        CODEX_HOME: "/nonexistent",
+      });
       assert.ok(failed.error);
       assert.equal(failed.email, undefined);
     });
-    for (const email of [undefined, "", 7]) {
-      await withCodexHome(withIdToken(email), async (dir) => {
-        const r = await readCodex("codex", makeDeps({ rpc: async () => fixture("codex-monthly") }), {
-          CODEX_HOME: dir,
-        });
-        assert.equal(r.email, undefined);
-      });
-    }
-    await withCodexHome("not json", async (dir) => {
-      const r = await readCodex("codex", makeDeps({ rpc: async () => fixture("codex-monthly") }), {
-        CODEX_HOME: dir,
-      });
-      assert.equal(r.email, undefined);
+    for (const account of [
+      { account: null },
+      { account: { type: "apiKey" } },
+      { account: { type: "chatgpt", email: null, planType: "unknown" } },
+      { account: { type: "chatgpt", email: " ", planType: null } },
+    ]) {
+      const r = await readCodex(
+        "codex",
+        makeDeps({ rpc: async () => usage(fixture("codex-monthly"), account) }),
+      );
       assert.equal(r.error, undefined);
-    });
+      assert.equal(r.email, undefined);
+      assert.equal(r.plan, undefined);
+    }
   });
 
   it("after an RPC failure uses PAT first, falls through on PAT 401 to OAuth, and stops on PAT 500", async () => {
@@ -1046,7 +1097,7 @@ describe("readCodex", () => {
 
       const withCredits = fixture("codex-monthly");
       withCredits.rateLimits.credits = { hasCredits: true, unlimited: false, balance: "5.00" };
-      const guarded = await readCodex("codex", makeDeps({ rpc: async () => withCredits }), {
+      const guarded = await readCodex("codex", makeDeps({ rpc: async () => usage(withCredits) }), {
         CODEX_HOME: dir,
       });
       assert.equal(guarded.source, "rpc");

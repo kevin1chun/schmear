@@ -346,19 +346,17 @@ function writeFakeCodex(
   opts: {
     version?: string;
     fail?: boolean;
-    planType?: unknown;
-    omitPlanType?: boolean;
-    rateLimitsResult?: Record<string, unknown>;
+    account?: unknown;
     rpcError?: string;
     rpcFail?: boolean;
   } = {},
 ): string {
   const binPath = join(dir, "codex");
-  const rateLimitsResult =
-    opts.rateLimitsResult ??
-    ({
-      rateLimits: opts.omitPlanType ? {} : { planType: "planType" in opts ? opts.planType : "plus" },
-    } as Record<string, unknown>);
+  const accountResult = {
+    account:
+      "account" in opts ? opts.account : { type: "chatgpt", email: "me@example.com", planType: "plus" },
+    requiresOpenaiAuth: true,
+  };
   const script = `#!${process.execPath}
 const readline = require("node:readline");
 const args = process.argv.slice(2);
@@ -387,12 +385,14 @@ if (args.join(" ") === "-s read-only -a never app-server") {
     const msg = JSON.parse(line);
     if (msg.method === "initialize") {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake" } }) + "\\n");
-    } else if (msg.method === "account/rateLimits/read") {
+    } else if (msg.method === "account/read") {
       if (${JSON.stringify(opts.rpcError ?? null)}) {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: ${JSON.stringify(opts.rpcError ?? "")} } }) + "\\n");
       } else {
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ${JSON.stringify(rateLimitsResult)} }) + "\\n");
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: ${JSON.stringify(accountResult)} }) + "\\n");
       }
+    } else if (msg.method === "account/rateLimits/read") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { rateLimits: {} } }) + "\\n");
     }
   });
   return;
@@ -652,20 +652,34 @@ describe("codexAdapter", () => {
     assert.equal(codexAdapter.classifyFailure({ message: "other error" }), "failed");
   });
 
-  it("finds codex only with a subscription planType and names the reason when failing", async () => {
+  it("finds codex only with a ChatGPT account, naming its plan, and names the reason when failing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "schmear-codex-find-"));
     try {
       await withEnv(
         { PATH: dir, CODEX_HOME: dir, OPENAI_API_KEY: "strip-me", CODEX_API_KEY: "strip-me" },
         async () => {
-          const binPath = writeFakeCodex(dir, { planType: "plus" });
-          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "plus" });
+          const binPath = writeFakeCodex(dir);
+          assert.deepEqual(await codexAdapter.find(binPath), {
+            version: "codex-cli 0.147.0",
+            email: "me@example.com",
+            plan: "Plus",
+          });
 
-          writeFakeCodex(dir, { planType: "free" });
-          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "free" });
+          for (const [planType, plan] of [
+            ["free", "Free"],
+            ["enterprise_cbp_usage_based", "Enterprise"],
+            ["galaxy", "galaxy"],
+          ]) {
+            writeFakeCodex(dir, { account: { type: "chatgpt", email: "me@example.com", planType } });
+            assert.deepEqual(await codexAdapter.find(binPath), {
+              version: "codex-cli 0.147.0",
+              email: "me@example.com",
+              plan,
+            });
+          }
 
-          writeFakeCodex(dir, { planType: "Pro" });
-          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0", plan: "Pro" });
+          writeFakeCodex(dir, { account: { type: "chatgpt", email: null, planType: "unknown" } });
+          assert.deepEqual(await codexAdapter.find(binPath), { version: "codex-cli 0.147.0" });
 
           const error = async () => {
             const found = await codexAdapter.find(binPath);
@@ -676,40 +690,20 @@ describe("codexAdapter", () => {
           assert.match(await error(), /--version/);
 
           writeFakeCodex(dir, { rpcFail: true });
-          assert.match(await error(), /codex app-server exited before answering/);
+          assert.match(await error(), /codex app-server exited before answering account\/read/);
 
           writeFakeCodex(dir, { rpcError: "not logged in" });
           assert.match(await error(), /not logged in/);
 
-          writeFakeCodex(dir, { rateLimitsResult: {} });
-          assert.equal(await error(), "Codex rate-limit reply has no rateLimits");
+          writeFakeCodex(dir, { account: null });
+          assert.equal(await error(), "Codex has no signed-in account (run `codex login`)");
+
+          for (const type of ["apiKey", "amazonBedrock"]) {
+            writeFakeCodex(dir, { account: { type } });
+            assert.equal(await error(), `Codex account type "${type}" does not bill a ChatGPT subscription`);
+          }
         },
       );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("fails find() naming the plan when planType does not bill a subscription", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "schmear-codex-plan-"));
-    try {
-      await withEnv({ PATH: dir }, async () => {
-        const binPath = join(dir, "codex");
-        for (const [opts, pattern] of [
-          [{ planType: "api" }, /"api"/],
-          [{ planType: "unknown" }, /"unknown"/],
-          [{ planType: "enterprise_cbp_usage_based" }, /"enterprise_cbp_usage_based"/],
-          [{ planType: null }, /plan null/],
-          [{ omitPlanType: true }, /plan missing/],
-          [{ planType: "" }, /plan ""/],
-        ] as const) {
-          writeFakeCodex(dir, opts);
-          const found = await codexAdapter.find(binPath);
-          assert.ok("error" in found);
-          assert.match(found.error, pattern);
-          assert.match(found.error, /does not bill a ChatGPT subscription/);
-        }
-      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

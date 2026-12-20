@@ -30,15 +30,65 @@ const TOKEN_RE = /^[\x21-\x7e]+$/;
 export interface CodexDeps {
   readFile(path: string): Promise<string>;
   fetch: typeof fetch;
-  rpc(bin: string, env?: Record<string, string>): Promise<unknown>;
+  rpc(bin: string, env?: Record<string, string>): Promise<CodexUsage>;
   cliVersion?: (bin: string, env?: NodeJS.ProcessEnv) => Promise<string | undefined>;
   osVersion?: () => Promise<string>;
   platform?: NodeJS.Platform;
   arch?: string;
 }
 
-/** ChatGPT subscription plans (`codex-acp` 2.9.0 `PLAN_DISPLAY_NAMES`, `dist/index.js:49020-49029`). */
-const SUBSCRIPTION_PLANS = new Set(["free", "go", "plus", "pro", "team", "business", "enterprise", "edu"]);
+/** Raw `account/read` and `account/rateLimits/read` results from one app-server. */
+export interface CodexUsage {
+  account: unknown;
+  rateLimits: unknown;
+}
+
+/** Display names for app-server `PlanType` values (Codex 0.174). */
+const PLAN_NAMES: Record<string, string> = {
+  free: "Free",
+  go: "Go",
+  plus: "Plus",
+  pro: "Pro",
+  prolite: "Pro Lite",
+  promax: "Pro Max",
+  team: "Team",
+  business: "Business",
+  self_serve_business_prolite: "Business",
+  self_serve_business_usage_based: "Business",
+  enterprise: "Enterprise",
+  ent26: "Enterprise",
+  enterprise_cbp_automation: "Enterprise",
+  enterprise_cbp_usage_based: "Enterprise",
+  edu: "Edu",
+  edu_plus: "Edu Plus",
+  edu_pro: "Edu Pro",
+  sci: "Science",
+  sci_plus: "Science Plus",
+};
+
+/** The display name of a `PlanType`; `unknown` or missing is no plan, another string itself. */
+export function codexPlan(planType: unknown): string | undefined {
+  if (typeof planType !== "string" || planType === "" || planType === "unknown") {
+    return undefined;
+  }
+  return Object.hasOwn(PLAN_NAMES, planType) ? PLAN_NAMES[planType] : planType;
+}
+
+/** The ChatGPT login in an `account/read` result, or why there is none. */
+function codexAccount(raw: unknown): { email?: string; plan?: string } | { error: string } {
+  const account = isRecord(raw) ? raw.account : undefined;
+  if (!isRecord(account)) {
+    return { error: "Codex has no signed-in account (run `codex login`)" };
+  }
+  if (account.type !== "chatgpt") {
+    return {
+      error: `Codex account type ${JSON.stringify(account.type) ?? "missing"} does not bill a ChatGPT subscription`,
+    };
+  }
+  const email = nonEmptyTrimmed(account.email);
+  const plan = codexPlan(account.planType);
+  return { ...(email ? { email } : {}), ...(plan ? { plan } : {}) };
+}
 
 /** Codex user config path (`${CODEX_HOME:-~/.codex}/config.toml`). */
 export function codexConfigPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -69,14 +119,15 @@ export function codexMode(
   }
 }
 
-/** One JSON-RPC call to `<bin> <args>` (initialize, initialized, then `method`); kills the process after the reply. */
+/** JSON-RPC calls to `<bin> <args>` (initialize, initialized, then every call); kills the process once all answer. */
 async function codexRpc(
   bin: string,
   args: string[],
-  method: string,
-  params: unknown,
+  calls: { method: string; params: unknown }[],
   env: Record<string, string>,
-): Promise<unknown> {
+): Promise<unknown[]> {
+  const results = new Map<number, unknown>();
+  const methods = calls.map((c) => c.method).join(", ");
   const rpc = (m: Record<string, unknown>): string => JSON.stringify({ jsonrpc: "2.0", ...m });
   const outcome = await lineExchange(
     bin,
@@ -99,7 +150,7 @@ async function codexRpc(
       } catch {
         throw new Error("codex app-server sent a line that is not JSON");
       }
-      if (!isRecord(msg) || (msg.id !== 1 && msg.id !== 2)) {
+      if (!isRecord(msg) || typeof msg.id !== "number" || msg.id < 1 || msg.id > calls.length + 1) {
         return undefined;
       }
       if (isRecord(msg.error)) {
@@ -107,17 +158,20 @@ async function codexRpc(
       }
       if (msg.id === 1) {
         send(rpc({ method: "initialized" }));
-        send(rpc({ id: 2, method, params }));
+        calls.forEach((c, i) => {
+          send(rpc({ id: i + 2, ...c }));
+        });
         return undefined;
       }
-      return { value: msg.result };
+      results.set(msg.id, msg.result);
+      return results.size === calls.length ? { value: calls.map((_, i) => results.get(i + 2)) } : undefined;
     },
   );
   if (outcome.status === "timeout") {
-    throw new Error(`codex app-server did not answer ${method} within ${RPC_TIMEOUT_MS} ms`);
+    throw new Error(`codex app-server did not answer ${methods} within ${RPC_TIMEOUT_MS} ms`);
   }
   if (outcome.status === "closed") {
-    throw new Error(`codex app-server exited before answering ${method}`);
+    throw new Error(`codex app-server exited before answering ${methods}`);
   }
   return outcome.value;
 }
@@ -128,7 +182,7 @@ async function readCodexConfig(
   cwd: string,
   env: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  const result = await codexRpc(bin, ["app-server"], "config/read", { cwd }, env);
+  const [result] = await codexRpc(bin, ["app-server"], [{ method: "config/read", params: { cwd } }], env);
   const config = isRecord(result) ? result.config : undefined;
   if (!isRecord(config)) {
     throw new Error("codex config/read reply has no result.config");
@@ -136,15 +190,18 @@ async function readCodexConfig(
   return config;
 }
 
-/** Raw `account/rateLimits/read` result (spec 8.2, R13); token-free. */
-export function readCodexUsage(bin: string, env?: Record<string, string>): Promise<unknown> {
-  return codexRpc(
+/** Raw `account/read` and `account/rateLimits/read` results (spec 8.2, R13) from one app-server; token-free. */
+export async function readCodexUsage(bin: string, env?: Record<string, string>): Promise<CodexUsage> {
+  const [account, rateLimits] = await codexRpc(
     bin,
     ["-s", "read-only", "-a", "never", "app-server"],
-    "account/rateLimits/read",
-    null,
+    [
+      { method: "account/read", params: { refreshToken: false } },
+      { method: "account/rateLimits/read", params: null },
+    ],
     workerEnv(env),
   );
+  return { account, rateLimits };
 }
 
 function codexWindow(raw: unknown, name: string, reached: boolean): Window | string | null {
@@ -470,18 +527,6 @@ function decodeJwtPayload(token: string, requireNonEmptyParts: boolean): Record<
   }
 }
 
-/** The login email in auth.json's id_token; reads no other field, so no token text escapes. */
-async function readCodexEmail(env: NodeJS.ProcessEnv, deps: CodexDeps): Promise<string | undefined> {
-  const auth = await readAuthJson(env, deps, 0);
-  const tokens = "ok" in auth ? auth.ok.tokens : undefined;
-  if (!isPlainRecord(tokens)) {
-    return undefined;
-  }
-  const idToken = nonEmptyString(tokens.id_token) ?? nonEmptyString(tokens.idToken);
-  const payload = idToken ? decodeJwtPayload(idToken, false) : undefined;
-  return nonEmptyTrimmed(payload?.email);
-}
-
 function jwtAccountId(idToken: string | undefined, accessToken: string): string | undefined {
   for (const token of [idToken, accessToken]) {
     if (!token) {
@@ -769,29 +814,32 @@ export const codexDeps: CodexDeps = {
   cliVersion: cachedCodexVersion,
 };
 
-/** The pools reading plus the login email from auth.json. Never throws. */
+/** The pools reading plus the login email and plan from `account/read`, when the RPC answered. Never throws. */
 export async function readCodex(
   bin: string,
   deps: CodexDeps = codexDeps,
   env?: Record<string, string>,
 ): Promise<AgentReading> {
-  const reading = await readCodexPools(bin, deps, env);
-  const email = reading.error ? undefined : await readCodexEmail({ ...process.env, ...env }, deps);
-  return email ? { ...reading, email } : reading;
+  let usage: CodexUsage | undefined;
+  let rpcReading: AgentReading;
+  try {
+    usage = await deps.rpc(bin, env);
+    rpcReading = parseCodexUsage(usage.rateLimits, Date.now());
+  } catch (err) {
+    rpcReading = unreadable("codex", errorMessage(err), [], Date.now());
+  }
+  const reading = await readCodexPools(bin, deps, rpcReading, env);
+  const login = usage && !reading.error ? codexAccount(usage.account) : undefined;
+  return login && !("error" in login) ? { ...reading, ...login } : reading;
 }
 
 /** CLI RPC first; on failure PAT, then OAuth (PAT 401 falls through to OAuth). Never throws. */
 async function readCodexPools(
   bin: string,
   deps: CodexDeps,
+  rpcReading: AgentReading,
   env?: Record<string, string>,
 ): Promise<AgentReading> {
-  let rpcReading: AgentReading;
-  try {
-    rpcReading = parseCodexUsage(await deps.rpc(bin, env), Date.now());
-  } catch (err) {
-    rpcReading = unreadable("codex", errorMessage(err), [], Date.now());
-  }
   if (rpcReading.pools.length > 0) {
     return { ...rpcReading, source: "rpc" };
   }
@@ -823,15 +871,6 @@ function configString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Undefined for a subscription plan, else why the plan fails detection. */
-function codexPlanError(plan: unknown): string | undefined {
-  if (typeof plan === "string" && SUBSCRIPTION_PLANS.has(plan.trim().toLowerCase())) {
-    return undefined;
-  }
-  const label = JSON.stringify(plan) ?? "missing";
-  return `Codex plan ${label} does not bill a ChatGPT subscription`;
-}
-
 export const codexAdapter: AgentAdapter = {
   id: "codex",
   home: { env: "CODEX_HOME", login: ["login"] },
@@ -845,23 +884,15 @@ export const codexAdapter: AgentAdapter = {
     env?: Record<string, string>,
   ): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
     let version: string;
-    let raw: unknown;
+    let usage: CodexUsage;
     try {
       version = await versionLine(bin, workerEnv(env));
-      raw = await readCodexUsage(bin, env);
+      usage = await readCodexUsage(bin, env);
     } catch (err) {
       return { error: errorMessage(err) };
     }
-    const limits = isRecord(raw) ? raw.rateLimits : undefined;
-    if (!isRecord(limits)) {
-      return { error: "Codex rate-limit reply has no rateLimits" };
-    }
-    const planError = codexPlanError(limits.planType);
-    if (planError) {
-      return { error: planError };
-    }
-    const email = await readCodexEmail({ ...process.env, ...env }, codexDeps);
-    return { version, plan: String(limits.planType), ...(email ? { email } : {}) };
+    const login = codexAccount(usage.account);
+    return "error" in login ? login : { version, ...login };
   },
 
   readUsage(bin: string, env?: Record<string, string>): Promise<AgentReading> {
