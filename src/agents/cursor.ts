@@ -3,15 +3,7 @@ import { join } from "node:path";
 import { workerEnv } from "../acp.ts";
 import { cycleBounds } from "../state.ts";
 import type { AgentAdapter, AgentPool, AgentReading, Lane, LaunchSpec, WorkerFailure } from "../types.ts";
-import {
-  DETECT_TIMEOUT_MS,
-  errorMessage,
-  execFileAsync,
-  firstLine,
-  isRecord,
-  unreadable,
-  versionLine,
-} from "../util.ts";
+import { DETECT_TIMEOUT_MS, errorMessage, execFileAsync, firstLine, isRecord, unreadable } from "../util.ts";
 
 const SECURITY_BIN = "/usr/bin/security";
 const SECURITY_TIMEOUT_MS = 1_500;
@@ -27,16 +19,13 @@ const FAIL_REPLY_RE =
 export const cursorConfigDir = (env?: Record<string, string>): string =>
   join(env?.HOME || process.env.HOME || homedir(), ".cursor");
 
-export function parseCursorStatus(
-  stdout: string,
-): { email?: string; plan?: string; teamId?: number } | undefined {
+export function parseCursorStatus(stdout: string): { email: string; teamId?: number } | undefined {
   const emailMatch = /Logged in as\s+(\S+)/i.exec(stdout);
   if (!emailMatch) return undefined;
   const teamMatch = /Team:\s+([^\n(]+)(?:\(id\s+(\d+)\))?/i.exec(stdout);
   const email = emailMatch[1];
-  const plan = teamMatch ? `Team: ${teamMatch[1].trim()}` : undefined;
   const teamId = teamMatch?.[2] ? Number(teamMatch[2]) : undefined;
-  return { email, ...(plan ? { plan } : {}), ...(teamId && Number.isFinite(teamId) ? { teamId } : {}) };
+  return { email, ...(teamId && Number.isFinite(teamId) ? { teamId } : {}) };
 }
 
 export function parseCursorTeamSpend(
@@ -175,16 +164,20 @@ export const cursorAdapter: AgentAdapter = {
     env?: Record<string, string>,
   ): Promise<{ version: string; plan?: string; email?: string } | { error: string }> {
     try {
-      const version = await versionLine(bin, workerEnv(env));
-      const { stdout } = await execFileAsync(bin, ["status"], {
+      const { stdout } = await execFileAsync(bin, ["about", "--format", "json"], {
         env: workerEnv(env),
         timeout: DETECT_TIMEOUT_MS,
       });
-      const status = parseCursorStatus(stdout);
-      if (!status) {
-        return { error: "cursor-agent is not signed in (run `cursor-agent login`)" };
-      }
-      return { version, ...status };
+      const about: unknown = JSON.parse(stdout);
+      const field = (key: string): string | undefined => {
+        const v = isRecord(about) ? about[key] : undefined;
+        return typeof v === "string" && v.trim() ? v.trim() : undefined;
+      };
+      const email = field("userEmail");
+      if (!email) return { error: "cursor-agent is not signed in (run `cursor-agent login`)" };
+      const version = field("cliVersion") ?? "unknown";
+      const plan = field("subscriptionTier");
+      return { version, ...(plan ? { plan } : {}), email };
     } catch (err) {
       return { error: errorMessage(err) };
     }
