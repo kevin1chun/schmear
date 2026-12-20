@@ -232,10 +232,34 @@ describe("claudeAdapter.find", () => {
       await withFakePath(dir, async () => {
         assert.deepEqual(await claudeAdapter.find(binPath), {
           version: "2.1.330 (Claude Code)",
-          plan: "max_5x",
+          plan: "Max 5x",
           email: "work@x.com",
         });
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("maps subscriptionType and planTier to display names", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "schmear-claude-find-"));
+    try {
+      const cases: [Record<string, unknown>, string | undefined][] = [
+        [{ planTier: "max_20x", subscriptionType: "max" }, "Max 20x"],
+        [{ subscriptionType: "max" }, "Max"],
+        [{ subscriptionType: "pro" }, "Pro"],
+        [{ subscriptionType: "team" }, "Team"],
+        [{ subscriptionType: "enterprise" }, "Enterprise"],
+        [{ subscriptionType: "edu" }, "edu"],
+        [{}, undefined],
+      ];
+      for (const [extra, plan] of cases) {
+        const binPath = writeFakeClaude(dir, { loggedIn: true, authMethod: "claude.ai", ...extra });
+        await withFakePath(dir, async () => {
+          const found = await claudeAdapter.find(binPath);
+          assert.equal("error" in found ? found.error : found.plan, plan);
+        });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

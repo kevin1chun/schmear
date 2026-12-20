@@ -8,6 +8,7 @@ import {
   type ClaudeDeps,
   type ClaudeOAuthToken,
   claudeAdapter,
+  claudePlan,
   execSecurity,
   isClaudeQuotaRateLimit,
   parseClaudeLimits,
@@ -809,6 +810,41 @@ describe("readClaudeOAuth and readClaude", () => {
     assert.equal(tokenCalls, 0);
     assert.equal(fetchCalls, 0);
     assert.deepEqual(cliEnv, { CLAUDE_CONFIG_DIR: "/tmp/custom-claude" });
+  });
+
+  it("readClaude sets plan from the auth status read on either path and tolerates its failure", async () => {
+    const withPlan = await readClaude("/fake/claude", makeDeps({ plan: async () => "Max 5x" }));
+    assert.equal(withPlan.plan, "Max 5x");
+    assert.equal(withPlan.source, "cli");
+    const viaOauth = await readClaude(
+      "/fake/claude",
+      makeDeps({
+        plan: async () => "Pro",
+        cli: async () => unreadable("claude", "Claude get_usage failed", [], NOW),
+        readToken: async () => ({ ...VALID_TOKEN, expiresAt: Date.now() + 60_000 }),
+      }),
+    );
+    assert.equal(viaOauth.source, "oauth");
+    assert.equal(viaOauth.plan, "Pro");
+    const failed = await readClaude(
+      "/fake/claude",
+      makeDeps({
+        plan: async () => {
+          throw new Error("boom");
+        },
+      }),
+    );
+    assert.equal(failed.plan, undefined);
+    assert.equal(failed.source, "cli");
+  });
+
+  it("claudePlan maps tiers and subscriptions to display names", () => {
+    assert.equal(claudePlan({ planTier: "max_5x" }), "Max 5x");
+    assert.equal(claudePlan({ planTier: "max_20x", subscriptionType: "max" }), "Max 20x");
+    assert.equal(claudePlan({ planTier: "other", subscriptionType: "pro" }), "Pro");
+    assert.equal(claudePlan({ subscriptionType: "edu" }), "edu");
+    assert.equal(claudePlan({ subscriptionType: "" }), undefined);
+    assert.equal(claudePlan(null), undefined);
   });
 
   it("readClaude falls back to OAuth with source: oauth when the CLI read fails or throws, merging the env overlay", async () => {
