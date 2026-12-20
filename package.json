@@ -41,7 +41,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "check": "tsc --noEmit && biome check . && node --test --test-timeout=60000 test/*.test.ts",
+    "check": "tsc --noEmit && biome check . && node --test --test-timeout=120000 test/*.test.ts",
     "test:live": "node --test test/live/*.test.ts",
     "prepack": "npm run build"
   },

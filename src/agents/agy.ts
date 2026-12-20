@@ -674,7 +674,9 @@ export async function readAgyPlan(
           // not serving yet, or not JSON: poll again
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, AGY_PLAN_POLL_MS));
+      let poll: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([exited, new Promise((resolve) => (poll = setTimeout(resolve, AGY_PLAN_POLL_MS)))]);
+      clearTimeout(poll);
     }
   } finally {
     if (!gone) {
@@ -727,6 +729,7 @@ export async function readAgyUsage(
   }
 
   const pathWithGuard = env.PATH ? `${guard.dir}${delimiter}${env.PATH}` : guard.dir;
+  const emailRead = readAgyEmail(bin, env);
   let usageRun: { stdout?: string; error?: string };
   try {
     usageRun = await runAgyCommand(bin, ["-p", "/usage", "--output-format", "json"], {
@@ -748,7 +751,7 @@ export async function readAgyUsage(
     return fail("agy /usage output is not JSON");
   }
   const reading = parseAgyUsage(raw, Date.now());
-  const email = reading.error ? undefined : await readAgyEmail(bin, env);
+  const email = reading.error ? undefined : await emailRead;
   return email ? { ...reading, email } : reading;
 }
 
