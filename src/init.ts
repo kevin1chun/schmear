@@ -591,7 +591,8 @@ export async function init(
         : [`Claude · ${account}  $${usd} / month`];
     });
     const chatgptRows = consentedAccounts(config, plans, "codex").flatMap(({ account, plan }) => {
-      if (plan === "Pro") return [`ChatGPT Pro · ${account}  $100, $200 or $500 / month by Pro tier`];
+      if (plan === "Pro" || plan === "Pro Lite" || plan === "Pro Max")
+        return [`ChatGPT Pro · ${account}  $100, $200 or $500 / month by Pro tier`];
       if (plan === "Business" || plan === "Team") {
         return [`ChatGPT Business · ${account}  $20 or $100 per seat / month, pooled up to $500`];
       }

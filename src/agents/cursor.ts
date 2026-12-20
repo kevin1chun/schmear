@@ -175,7 +175,8 @@ export const cursorAdapter: AgentAdapter = {
       };
       const email = field("userEmail");
       if (!email) return { error: "cursor-agent is not signed in (run `cursor-agent login`)" };
-      const version = field("cliVersion") ?? "unknown";
+      const version = field("cliVersion");
+      if (!version) return { error: "cursor-agent about reported no cliVersion" };
       const plan = field("subscriptionTier");
       return { version, ...(plan ? { plan } : {}), email };
     } catch (err) {

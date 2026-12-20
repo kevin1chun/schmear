@@ -102,7 +102,7 @@ const writeEntry = (entry) => {
 };
 const a = args.join(" ");
 if (a === "--version") console.log("2.1.330 (Claude Code)");
-else if (a === "auth status --json") console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", planTier: "Max 5x" }));
+else if (a === "auth status --json") console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", planTier: "max_5x" }));
 else if (a === "mcp get schmear") {
   const shadow = ${JSON.stringify(claudeShadow)};
   if (fs.existsSync(shadow)) {
@@ -126,7 +126,7 @@ else if (a === "mcp get schmear") {
   codex: `
 if (args[0] === "--version") console.log("codex-cli 0.147.0");
 else if (args.join(" ") === "-s read-only -a never app-server")
-  rpc((m) => (m.method === "initialize" ? {} : JSON.parse(fs.readFileSync(${JSON.stringify(fixture("codex-monthly.json"))}, "utf8"))));
+  rpc((m) => (m.method === "initialize" ? {} : m.method === "account/read" ? { account: { type: "chatgpt", planType: "free" } } : JSON.parse(fs.readFileSync(${JSON.stringify(fixture("codex-monthly.json"))}, "utf8"))));
 else if (args.join(" ") === "mcp list") console.log(fs.readFileSync(process.env.CODEX_HOME + "/config.toml", "utf8").match(/^\\[mcp_servers\\.[^\\]]+\\]/gm).join("\\n"));
 else process.exit(2);
 `,
@@ -502,8 +502,8 @@ describe("init", () => {
     for (const host of ["Claude Code", "Codex", "Grok", "Antigravity"]) {
       assert.match(out, new RegExp(`${host}\\s+registered · skill installed · agent installed`));
     }
-    assert.match(out, /Codex\n● default\s+free\n\s+All models\s+[█░]+\s+63%\s+30d/);
-    assert.match(out, /Grok\n● default\n\s+All models\s+[█░]+\s+60%\s+7d/);
+    assert.match(out, /Codex\n● default\s+Free\n\s+All models\s+[█░]+\s+63%\s+30d/);
+    assert.match(out, /Grok\n● default {2}SuperGrok\n\s+All models\s+[█░]+\s+60%\s+7d/);
     assert.match(out, /Antigravity\s+not used/);
     assert.doesNotMatch(out, /Gemini\s+[█░]+/);
     assert.doesNotMatch(out, /does not list schmear/);
@@ -1655,6 +1655,13 @@ describe("init", () => {
         });
       });
 
+      it("lists a Pro Max Codex account as ChatGPT Pro", async () => {
+        await keepConfig(async () => {
+          const { out } = await runInit(false, ["codex@default"], cliPath, withCodexPlan("Pro Max"));
+          assert.match(out, /ChatGPT Pro · default {2}\$100, \$200 or \$500 \/ month by Pro tier/);
+        });
+      });
+
       it("lists a team Codex account alone without the Claude select", async () => {
         await keepConfig(async () => {
           const { questions, out } = await runInit(false, ["codex@default"], cliPath, withCodexPlan("Team"));
@@ -2539,7 +2546,7 @@ describe("init", () => {
       questions[0] as string,
       /\(claude@default, codex@default, grok@default, agy@default, codex@w; comma-separated\) \[claude@default, codex@default, grok@default, codex@w\]/,
     );
-    assert.match(out, /● w\s+free\n\s+All models\s+[█░]+\s+63%\s+30d/);
+    assert.match(out, /● w\s+Free\n\s+All models\s+[█░]+\s+63%\s+30d/);
     assert.deepEqual(json(configJson).agents["codex@w"], { ...stored, path: join(bin, "codex") });
 
     await runInit(false, ["claude@default, codex@default, grok@default, agy@default"]);
@@ -3535,6 +3542,7 @@ describe("cursor-agent host and worker support", () => {
       `${prelude("cursor-agent")}
 if (args[0] === "--version") { console.log("2026.12.02-test"); process.exit(0); }
 if (args[0] === "status") { console.log("✓ Logged in as test@example.com\\nTeam: Acme"); process.exit(0); }
+if (args.join(" ") === "about --format json") { console.log(JSON.stringify({ cliVersion: "2026.11.19", subscriptionTier: "Free", userEmail: "test@example.com" })); process.exit(0); }
 if (args.join(" ") === "mcp list") {
   const f = ${JSON.stringify(cursorJson)};
   const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")).mcpServers ?? {} : {};
