@@ -642,7 +642,7 @@ export const agyCreditUnspent = (f: WorkerFailure): boolean =>
 
 export const agyAdapter: AgentAdapter = {
   id: "agy",
-  // agy keeps its OAuth token in the OS keyring under a fixed name, so HOME alone would share @default's login.
+  // agy keeps its OAuth token in one OS keyring item that HOME does not move: an account's sign-in would replace @default's (R48).
   home: { env: "HOME", login: [], extraEnv: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } },
 
   isClient(clientName: string): boolean {

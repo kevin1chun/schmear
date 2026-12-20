@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are 0
 
 ### Fixed
 
-- An added Antigravity account no longer signs in and reads as `@default`: it now keeps its OAuth token in a file under its own directory instead of the shared Keychain or keyring.
+- Signing in an added Antigravity account no longer replaces `@default`'s login: the account now keeps its OAuth token in a file under its own directory instead of agy's single Keychain or keyring item.
 
 ## [0.11.0] - 2026-12-19
 
