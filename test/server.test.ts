@@ -1382,7 +1382,7 @@ describe("createServer", () => {
           const text = firstTextContent(await client.callTool(task(dir)));
           assert.equal(
             text,
-            `## Edit file\nstatus: done\nprovider: claude\naccount: default\nlane: claude@default:${TIER_1.model}\nsession: ${await handle(dir)}\n\nok`,
+            `## Edit file\nstatus: done\nprovider: claude\naccount: default\nlane: claude@default:${TIER_1.model}\nsession: ${await handle(dir)}\nnotes: permission declined (driver cannot prompt): Edit a.ts (edit)\n\nok`,
           );
           assert.equal(elicit.mock.callCount(), 0);
         });

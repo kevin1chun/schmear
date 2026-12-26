@@ -795,12 +795,34 @@ export async function delegate(
 
         const who = `${agentId} worker on '${description}'`;
         let overage = false;
+        let declinedNotes = 0;
+        let declinedOverflowIdx = -1;
+        let declinedOverflow = 0;
+        const notePermit = (text: string) => {
+          if (!text.startsWith("permission declined (driver cannot prompt):")) {
+            notes.push(text);
+            return;
+          }
+          if (declinedNotes < 5) {
+            declinedNotes += 1;
+            notes.push(text);
+            return;
+          }
+          declinedOverflow += 1;
+          const summary = `permission declined (driver cannot prompt): +${declinedOverflow} more`;
+          if (declinedOverflowIdx === -1) {
+            declinedOverflowIdx = notes.length;
+            notes.push(summary);
+          } else {
+            notes[declinedOverflowIdx] = summary;
+          }
+        };
         await onRun(current);
         const run = await runWorker(spec, task.cwd, task.prompt, {
           agent: agentId,
           ...(handle ? { resume: handle.sessionId } : {}),
           signal: ctx.signal,
-          permit: (req, turn) => permit(req, turn, { who, ask: ctx.ask, note: (text) => notes.push(text) }),
+          permit: (req, turn) => permit(req, turn, { who, ask: ctx.ask, note: notePermit }),
           onRateLimit: (rateLimit, cancel) => {
             if (
               adapter.quotaRateLimit?.(
@@ -915,6 +937,9 @@ export async function delegate(
         } else if (run.stopReason !== "end_turn") {
           result.status = "failed";
           notes.push(`worker stopped: ${run.stopReason}`);
+        } else if (run.reply.trim().length === 0) {
+          result.status = "failed";
+          result.error = "worker ended turn with an empty reply";
         }
         return result;
       }

@@ -134,13 +134,37 @@ describe("permit", () => {
     assert.deepEqual(notes, ["permission prompt failed: elicitation broke; rejected"]);
   });
 
-  it("rejects without an ask, or cancels when no reject_once is listed", async () => {
-    const { ctx } = setup();
+  it("rejects without an ask and notes the declined request, or cancels when no reject_once is listed", async () => {
+    const { ctx, notes } = setup();
     assert.deepEqual(
-      await permit(request({ kind: "execute" }, [ALLOW, REJECT]), live(), ctx),
+      await permit(request({ kind: "execute", title: "Run rg\u001b[8m" }, [ALLOW, REJECT]), live(), ctx),
       selected("reject"),
     );
-    assert.deepEqual(await permit(request({ kind: "execute" }, [ALLOW, CANCEL]), live(), ctx), CANCELLED);
+    assert.deepEqual(
+      await permit(
+        request({ kind: "execute", locations: [{ path: "/etc/hosts" }] }, [ALLOW, CANCEL]),
+        live(),
+        ctx,
+      ),
+      CANCELLED,
+    );
+    assert.deepEqual(notes, [
+      "permission declined (driver cannot prompt): Run rg\\u{1b}[8m (execute)",
+      "permission declined (driver cannot prompt): a tool call (execute: /etc/hosts)",
+    ]);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const silent = setup();
+    assert.deepEqual(
+      await permit(
+        request({ kind: "execute", title: "Run ls" }, [ALLOW, REJECT]),
+        aborted.signal,
+        silent.ctx,
+      ),
+      CANCELLED,
+    );
+    assert.deepEqual(silent.notes, []);
   });
 
   it("returns cancelled once turn is aborted, whatever ask returned or threw", async () => {

@@ -288,7 +288,7 @@ describe("delegate execution", () => {
           }),
           costUsd: 0.5,
           reply: "PINEAPPLE",
-          notes: [],
+          notes: ["permission declined (driver cannot prompt): Read README.md (read)"],
         },
       ]);
 
@@ -591,6 +591,33 @@ describe("delegate execution", () => {
         assert.deepEqual(result?.notes, [`worker stopped: ${stopReason}`]);
         assert.equal(result?.reply, "partial");
         assert.equal(result?.error, undefined);
+      }
+    });
+  });
+
+  it("marks an empty end_turn reply failed and preserves auto-declined permission notes", async () => {
+    await withTempDir(async (dir) => {
+      for (const reply of ["", "  \n\t "]) {
+        const adapter = makeFakeAdapter({
+          scriptForTask: () => ({
+            reply,
+            permissionRequests: [
+              {
+                toolCall: { toolCallId: "tc1", kind: "execute", title: "Run rg" },
+                options: [
+                  { optionId: "allow", name: "Allow", kind: "allow_once" },
+                  { optionId: "decline", name: "Decline", kind: "reject_once" },
+                ],
+              },
+            ],
+          }),
+        });
+        const [result] = await delegate({ tasks: [task(dir)] }, noAbort(), { claude: adapter });
+        assert.equal(result?.status, "failed");
+        assert.equal(result?.error, "worker ended turn with an empty reply");
+        assert.equal(result?.reply, reply);
+        assert.ok(result?.session);
+        assert.deepEqual(result?.notes, ["permission declined (driver cannot prompt): Run rg (execute)"]);
       }
     });
   });

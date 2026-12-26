@@ -51,14 +51,18 @@ export async function permit(
 ): Promise<RequestPermissionResponse> {
   const { kind, title } = req.toolCall;
   const paths = namedPaths(req);
+  const label = (text: string) => truncate(visible(text), MAX_LABEL_CHARS);
+  const where = paths.length > 0 ? `: ${label(paths.join(", "))}` : "";
+  const what = `${label(title ?? "a tool call")} (${kind ?? "other"}${where})`;
   let answer: RequestPermissionResponse;
 
   if (!ctx.ask) {
+    if (!turn.aborted) {
+      ctx.note(`permission declined (driver cannot prompt): ${what}`);
+    }
     answer = rejection(req);
   } else {
-    const label = (text: string) => truncate(visible(text), MAX_LABEL_CHARS);
-    const where = paths.length > 0 ? `: ${label(paths.join(", "))}` : "";
-    const message = `${ctx.who} asks: ${label(title ?? "a tool call")} (${kind ?? "other"}${where})${detail(req)}`;
+    const message = `${ctx.who} asks: ${what}${detail(req)}`;
     try {
       const optionId = await ctx.ask(message, req.options, turn);
       answer = optionId === undefined ? rejection(req) : { outcome: { outcome: "selected", optionId } };
