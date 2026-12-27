@@ -60,9 +60,9 @@ describe("cursorAdapter", () => {
   });
 
   it("parses cursor-agent status output including teamId and team spend", () => {
-    assert.deepEqual(parseCursorStatus("✓ Logged in as stephen.bae@dave.com\nTeam: Dave (id 8951557)\n"), {
-      email: "stephen.bae@dave.com",
-      teamId: 8951557,
+    assert.deepEqual(parseCursorStatus("✓ Logged in as dev@example.com\nTeam: Acme (id 1234567)\n"), {
+      email: "dev@example.com",
+      teamId: 1234567,
     });
     assert.deepEqual(parseCursorStatus("Logged in as me@example.com\n"), {
       email: "me@example.com",
@@ -74,7 +74,7 @@ describe("cursorAdapter", () => {
       {
         teamMemberSpend: [
           {
-            email: "stephen.bae@dave.com",
+            email: "dev@example.com",
             overallSpendCents: 150046,
             monthlyLimitDollars: 1500,
             effectivePerUserLimitDollars: 1500,
@@ -82,7 +82,7 @@ describe("cursorAdapter", () => {
         ],
       },
       { planInfo: { billingCycleEnd: "1798761600000" } },
-      "stephen.bae@dave.com",
+      "dev@example.com",
       dec10,
     );
     assert.ok(pool);
