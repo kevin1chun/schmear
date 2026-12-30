@@ -39,13 +39,49 @@ function delegateDescription(tiers: TierList): string {
   return `Hand self-contained coding subtasks to other AI coding agents running on the user's subscriptions; schmear picks the agent whose quota is most at risk of expiring unused. Tasks in one call run in parallel. delegate blocks until every task finishes: to keep working meanwhile, launch your schmear subagent with these arguments instead of calling delegate yourself. Each task runs in the cwd you give it, and tasks given the same cwd share that directory: isolate tasks that could conflict yourself, for example in separate git worktrees. The prompt is sent verbatim; the worker sees nothing else from you. tier is the minimum model strength, from 1 (weakest) to ${tiers.length}: a task runs on a model of its tier or a stronger one, so give harder work, or work that needs more thinking, a higher tier. Models by tier: ${models}. Pass a result's session to continue that subagent: for follow-up work on the same task, continue it instead of starting a new task, which starts with none of that context. agents limits a task to these agents (${AGENT_IDS.join(", ")}); schmear still picks the subscription. Status no_quota means no subscription has quota left for the task: do it yourself. model is an optional manual override that pins one model@effort; leave it out for normal routing.`;
 }
 
+function coerceTier(maxTier: number): (val: unknown) => unknown {
+  return (val: unknown): unknown => {
+    if (typeof val !== "string") return val;
+    const s = val.trim().toLowerCase();
+    if (/^\d+$/.test(s)) return Number.parseInt(s, 10);
+    if (
+      s === "low" ||
+      s === "fast" ||
+      s === "cheap" ||
+      s === "weak" ||
+      s === "min" ||
+      s === "trivial" ||
+      s === "lite"
+    ) {
+      return 1;
+    }
+    if (
+      s === "medium" ||
+      s === "med" ||
+      s === "normal" ||
+      s === "default" ||
+      s === "standard" ||
+      s === "mid"
+    ) {
+      return Math.ceil(maxTier / 2);
+    }
+    if (s === "high" || s === "strong") {
+      return maxTier >= 4 ? maxTier - 1 : maxTier;
+    }
+    if (s === "xhigh" || s === "max" || s === "top" || s === "highest" || s === "hardest" || s === "pro") {
+      return maxTier;
+    }
+    return val;
+  };
+}
+
 const delegateInputSchema = (maxTier: number, maxTasks: number) => ({
   tasks: z
     .array(
       z.object({
         prompt: z.string().min(1),
         cwd: z.string().min(1).describe("Absolute path of an existing directory the worker runs in."),
-        tier: z.number().int().min(1).max(maxTier),
+        tier: z.preprocess(coerceTier(maxTier), z.number().int().min(1).max(maxTier)),
         description: z
           .string()
           .min(1)
