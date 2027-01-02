@@ -320,6 +320,10 @@ describe("delegate execution", () => {
           tasks: [
             task(dir, `\n  \n  ${"x".repeat(100)}\nsecond`),
             task(dir, "first\nsecond", { description: "given" }),
+            task(dir, "first\nsecond", { description: "y".repeat(100) }),
+            task(dir, "first\nsecond", { description: `${"a".repeat(79)}🔥` }),
+            task(dir, "fallback line\nsecond", { description: "   " }),
+            task(dir, "first\nsecond", { description: `${" ".repeat(80)}trimmed label` }),
           ],
         },
         noAbort(),
@@ -327,6 +331,11 @@ describe("delegate execution", () => {
       );
       assert.equal(results[0]?.description, "x".repeat(80));
       assert.equal(results[1]?.description, "given");
+      assert.equal(results[2]?.description, "y".repeat(80));
+      assert.equal(results[3]?.description, "a".repeat(79));
+      assert.equal(/[\uD800-\uDFFF]/.test(results[3]?.description ?? ""), false);
+      assert.equal(results[4]?.description, "fallback line");
+      assert.equal(results[5]?.description, "trimmed label");
     });
   });
 

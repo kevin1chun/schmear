@@ -123,12 +123,28 @@ export function formatFailureError(message: string, stderr?: string): string {
   return `${text.slice(0, head)}…${text.slice(text.length - (MAX_ERROR_CHARS - head - 1))}`;
 }
 
+function clipDescription(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= MAX_DESCRIPTION_CHARS) {
+    return trimmed;
+  }
+  let end = MAX_DESCRIPTION_CHARS;
+  const code = trimmed.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) {
+    end -= 1;
+  }
+  return trimmed.slice(0, end).trimEnd();
+}
+
 function describeTask(task: DelegateTask): string {
   if (task.description !== undefined) {
-    return task.description;
+    const clipped = clipDescription(task.description);
+    if (clipped.length > 0) {
+      return clipped;
+    }
   }
   const first = task.prompt.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
-  return first.trim().slice(0, MAX_DESCRIPTION_CHARS);
+  return clipDescription(first);
 }
 
 const HandleSchema = z

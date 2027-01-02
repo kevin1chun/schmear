@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { isExpiredMessage } from "./console.ts";
-import { delegate, loadRouting, MAX_DESCRIPTION_CHARS } from "./delegate.ts";
+import { delegate, loadRouting } from "./delegate.ts";
 import { type HostStatus, hostStatus, hostWarnings } from "./hosts.ts";
 import type { PoolRow } from "./router.ts";
 import { DEFAULT_MAX_TASKS, readConfig, USAGE_SHOW_MS } from "./state.ts";
@@ -49,7 +49,6 @@ const delegateInputSchema = (maxTier: number, maxTasks: number) => ({
         description: z
           .string()
           .min(1)
-          .max(MAX_DESCRIPTION_CHARS)
           .optional()
           .describe("Short single-line label for the task (defaults to the prompt's first line)."),
         agents: z

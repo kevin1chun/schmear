@@ -251,7 +251,6 @@ describe("createServer", () => {
                 description: {
                   type: "string",
                   minLength: 1,
-                  maxLength: 80,
                   description: "Short single-line label for the task (defaults to the prompt's first line).",
                 },
                 agents: {
@@ -1221,7 +1220,11 @@ describe("createServer", () => {
         assert.equal((await call([])).isError, true);
         assert.equal((await call(Array.from({ length: 51 }, () => ok))).isError, true);
         assert.equal((await call([{ ...ok, tier: 6 }])).isError, true);
-        assert.equal((await call([{ ...ok, description: "x".repeat(81) }])).isError, true);
+        const longDesc = await call([{ ...ok, description: "x".repeat(81) }]);
+        assert.notEqual(longDesc.isError, true);
+        const longDescText = (longDesc.content as Array<{ text: string }>)[0]?.text ?? "";
+        assert.ok(longDescText.includes(`## ${"x".repeat(80)}\n`));
+        assert.ok(!longDescText.includes(`## ${"x".repeat(81)}`));
         assert.equal((await call([{ ...ok, agents: [] }])).isError, true);
         assert.equal((await call([{ ...ok, model: "neon" }])).isError, true);
         assert.notEqual((await call([{ ...ok, model: "haiku@medium" }])).isError, true);
